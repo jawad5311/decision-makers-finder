@@ -21,13 +21,20 @@ Parse plain text, tables, CSV-like rows, and JSON. Do not silently discard a sup
 
 ## Official website research
 
-Inspect the target company website before using external search. Check Team, About, Leadership, department, contact, author, staff, and paginated pages. For each discovered person, capture the exact name, designation, page URL, LinkedIn URL if present, and the wording that establishes the company connection.
+When fewer than 3 to 4 confirmed matches from the primary designation list exist in the supplied input, inspect the official company website before relying on external search:
+
+1. **Locate the team page(s):** Navigate directly to the company website (checking common paths such as `/team`, `/about`, `/about-us`, `/about-us/meet-the-team`, `/leadership`, `/people`, `/staff`) or search Google (for example `site:<domain> "meet the team" OR team OR about OR leadership OR staff`) to find the exact page(s) listing team members.
+2. **Inspect every profile/card:** Open the discovered team, About, Leadership, department, contact, author, and staff pages—including pagination and linked individual staff profiles—rather than relying only on search-engine summaries.
+3. **Prioritize the designation list first:**
+   - First note people whose designations match the 8-tier primary designation list, capturing their exact name, designation, page URL, LinkedIn URL (if present), and the wording that establishes the company connection.
+   - If 3 to 4 contacts matching the primary designation list are confirmed (combining supplied matches and website matches), **stop** website/further verification and skip all non-matching contacts.
+   - If fewer than 3 confirmed priority-designation matches are found, also collect other people involved with the business from the website (roles outside the priority list or unconfirmed matches) to show in the separate **Company-linked, outside priority list / unconfirmed** section.
 
 - A website LinkedIn URL matching a supplied URL confirms the company link.
-- A website person without a LinkedIn URL must be searched on Google using the exact name, designation, company name, and company domain. Match the result only when the identity and company evidence align.
-- A person found on the official website but absent from the input list is a discovered contact. Search Google for a matching LinkedIn URL, include the person even when no matching URL is found, and mark the source as website-discovered and unconfirmed when identity or URL matching remains unresolved.
+- A website person matching the priority list without a LinkedIn URL must be searched on Google using the exact name, designation, company name, and company domain. Match the result only when the identity and company evidence align.
+- A priority-list person found on the official website but absent from the input list is a discovered contact. Search Google for a matching LinkedIn URL; if none is found, include the person using the website page URL and mark them as website-discovered and unconfirmed.
 - Do not treat generic mentions, event attendance, clients, candidates, authorship, or search-result appearance as employment evidence.
-- A website contact with a company connection but no confirmed LinkedIn match belongs in **Company-linked, unconfirmed**, not Excluded.
+- A website contact with a company connection but no confirmed LinkedIn match belongs in **Company-linked, outside priority list / unconfirmed**, not Excluded.
 
 ## Initial company-status decision
 
@@ -140,7 +147,7 @@ Target company: Example Media Ltd
 ## Quality checks
 
 1. Confirm every recommended supplied URL came from the input, and label website-discovered URLs as discovered rather than supplied.
-2. If fewer than 3 or more than 4 confirmed supplied matches existed, confirm the official company website was checked, including relevant pagination and linked staff pages. If exactly 3 or 4 existed, confirm that website and further verification were skipped.
+2. If fewer than 3 or more than 4 confirmed supplied matches existed, confirm the actual official company team/about/leadership page(s) were located (directly or via Google) and inspected—including pagination and linked staff profiles—rather than relying only on search summaries. If 3 or 4 priority-designation matches are confirmed, confirm that non-matching contacts and further verification were skipped; otherwise, confirm other company-linked people were included in the separate **Company-linked, outside priority list / unconfirmed** section.
 3. Confirm confirmed target-company profiles were not sent to the connector.
 4. Confirm explicit other-company profiles were rejected without connector verification.
 5. Confirm every uncertain website, Google, or Unknown contact was processed individually and its evidence was recorded.
