@@ -7,4 +7,4 @@ Decision Makers Finder is a Manifest V3 browser extension that collects LinkedIn
 ## Instructions
 
 - Whenever a complete feature or sub-feature is developed, commit the changes and push them to GitHub.
-- Whenever a skill is updated in the project folder (`skills/` or `.agents/skills/`), also update the global skill version (`C:\Users\jawad\.codex\skills\linkedin-decision-makers\`) so both stay in sync. Likewise, whenever the global skill version is updated, also update the project copies (`skills/decision-makers-finder-skill/` and `.agents/skills/decision-makers-finder-skill/`).
+- Whenever any skill is updated in the project (`.agents/skills/`), also update its global version, and whenever a global skill is updated, also update the project copy in `.agents/skills/` so both stay in sync.

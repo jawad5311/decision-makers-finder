@@ -1,5 +1,0 @@
-interface:
-  display_name: "Decision Makers Finder skill"
-  short_description: "Rank LinkedIn contacts by role and company relevance"
-  default_prompt: "Given a company name and LinkedIn profile search results, identify and rank the most relevant decision makers using the configured role priority."
-
