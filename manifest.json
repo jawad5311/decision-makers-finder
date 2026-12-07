@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Decision Makers Finder",
   "version": "1.0.0",
-  "description": "Find and open LinkedIn decision-maker profiles for the current website.",
-  "permissions": ["storage", "activeTab", "tabs", "alarms"],
+  "description": "Find, verify, and organize LinkedIn decision-maker profiles for the current website.",
+  "permissions": ["storage", "activeTab", "tabs", "alarms", "clipboardWrite"],
   "host_permissions": ["<all_urls>"],
   "icons": {
     "16": "icons/icon16.png",
@@ -18,6 +18,10 @@
       "32": "icons/icon32.png",
       "48": "icons/icon48.png"
     }
+  },
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": false
   },
   "background": { "service_worker": "background.js" },
   "content_scripts": [

@@ -4,41 +4,155 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function harness() {
+function harness(options = {}) {
   let now = 0;
   let nextId = 100;
+  let nextWindowId = 10;
   let timerId = 0;
   let stored = {};
   let messageListener;
   let alarmListener;
   let removedListener;
+  let windowRemovedListener;
   const timers = new Map();
   const created = [];
+  const updatedTabs = [];
   const removed = [];
   const alarms = [];
+  const sentMessages = [];
+  const createdWindows = [];
+  const updatedWindows = [];
+  const removedWindows = [];
+  const eventOrder = [];
+  const openWindows = new Map([
+    [1, { id: 1, type: 'normal', left: 0, top: 0, width: 1440, height: 900, tabs: [{ id: 7, windowId: 1, index: 2 }] }]
+  ]);
+  const tabRecords = new Map([
+    [7, { id: 7, windowId: 1, index: 2 }]
+  ]);
+  let aiUrlText = options.aiUrlText ?? '';
+  let nextQueryBarHandler = options.nextQueryBarHandler ?? (() => ({ ok: true }));
+
   const chrome = {
     storage: { local: {
       get: async defaults => structuredClone({ ...defaults, ...stored }),
-      set: async values => { stored = structuredClone({ ...stored, ...values }); }
+      set: async values => { stored = structuredClone({ ...stored, ...values }); },
+      remove: async key => { delete stored[key]; }
     } },
-    runtime: { onMessage: { addListener: fn => { messageListener = fn; } } },
+    runtime: {
+      onMessage: { addListener: fn => { messageListener = fn; } },
+      ...(options.withRuntimeGetUrl ? { getURL: p => `chrome-extension://test-ext/${p}` } : {})
+    },
     alarms: {
       clear: async () => true,
-      create: async (name, options) => { alarms.push({ name, ...options }); },
+      create: async (name, opts) => { alarms.push({ name, ...opts }); },
       onAlarm: { addListener: fn => { alarmListener = fn; } }
     },
     tabs: {
-      create: async options => {
-        const tab = { id: nextId++, ...options, time: now };
+      get: async id => {
+        const tab = tabRecords.get(id);
+        if (!tab) throw new Error(`No tab with id: ${id}`);
+        return structuredClone(tab);
+      },
+      create: async opts => {
+        const tab = { id: nextId++, windowId: opts.windowId ?? 1, ...opts, time: now };
         created.push(tab);
+        tabRecords.set(tab.id, tab);
+        eventOrder.push({ type: 'tabs.create', id: tab.id, active: tab.active });
         return tab;
       },
-      remove: async id => { removed.push(id); removedListener(id); },
+      update: async (id, opts) => {
+        const tab = tabRecords.get(id);
+        if (!tab) throw new Error(`No tab with id: ${id}`);
+        const updated = { ...tab, ...opts, time: now };
+        tabRecords.set(id, updated);
+        updatedTabs.push(updated);
+        eventOrder.push({ type: 'tabs.update', id });
+        return updated;
+      },
+      query: async opts => {
+        const win = openWindows.get(opts?.windowId);
+        return structuredClone(win?.tabs || []);
+      },
+      remove: async id => {
+        removed.push(id);
+        tabRecords.delete(id);
+        removedListener?.(id);
+      },
+      sendMessage: async (id, message) => {
+        sentMessages.push({ id, message, time: now });
+        if (message?.type === 'RUN_NEXT_GOOGLE_QUERY') {
+          return nextQueryBarHandler(id, message);
+        }
+        return undefined;
+      },
       onRemoved: { addListener: fn => { removedListener = fn; } }
     }
   };
+
+  if (options.withWindows !== false) {
+    chrome.windows = {
+      get: async (id, opts) => {
+        const win = openWindows.get(id);
+        if (!win) throw new Error(`No window with id: ${id}`);
+        return structuredClone(opts?.populate ? win : { ...win, tabs: undefined });
+      },
+      getLastFocused: async () => structuredClone([...openWindows.values()].find(w => w.type === 'normal')),
+      getAll: async () => structuredClone([...openWindows.values()].filter(w => w.type === 'normal')),
+      create: async opts => {
+        const id = nextWindowId++;
+        const tabId = nextId++;
+        const tab = { id: tabId, windowId: id, url: opts.url, index: 0 };
+        tabRecords.set(tabId, tab);
+        const win = {
+          id,
+          type: opts.type || 'normal',
+          focused: opts.focused ?? true,
+          tabs: [tab],
+          ...opts,
+          time: now
+        };
+        openWindows.set(id, win);
+        createdWindows.push(win);
+        eventOrder.push({ type: 'windows.create', id, url: opts.url, focused: win.focused });
+        return structuredClone(win);
+      },
+      update: async (id, opts) => {
+        const win = openWindows.get(id);
+        if (!win) throw new Error(`No window with id: ${id}`);
+        updatedWindows.push({ id, ...opts, time: now });
+        eventOrder.push({ type: 'windows.update', id, focused: opts.focused });
+        return structuredClone({ ...win, ...opts });
+      },
+      remove: async id => {
+        const win = openWindows.get(id);
+        if (!win) return;
+        removedWindows.push(id);
+        openWindows.delete(id);
+        for (const tab of win.tabs || []) {
+          tabRecords.delete(tab.id);
+          removedListener?.(tab.id);
+        }
+        windowRemovedListener?.(id);
+      },
+      onRemoved: { addListener: fn => { windowRemovedListener = fn; } }
+    };
+  }
+
+  const fetchMock = async url => {
+    if (url.endsWith('/ai-url.txt')) {
+      return { ok: true, status: 200, text: async () => aiUrlText };
+    }
+    return { ok: false, status: 404, text: async () => '' };
+  };
+
   const context = vm.createContext({
-    chrome, Date: { now: () => now }, Math,
+    chrome,
+    Date: { now: () => now },
+    Math,
+    URL,
+    URLSearchParams,
+    fetch: options.withFetch ? fetchMock : undefined,
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, time: now + delay }); return id; },
     clearTimeout: id => timers.delete(id)
   });
@@ -48,9 +162,15 @@ function harness() {
     await vm.runInContext('stateOperations', context);
   };
   return {
-    created, removed, alarms,
+    created, updatedTabs, removed, alarms, sentMessages, createdWindows, updatedWindows, removedWindows, openWindows, eventOrder,
+    setAiUrlText: text => { aiUrlText = text; },
+    setNextQueryBarHandler: fn => { nextQueryBarHandler = fn; },
+    setStorage: async values => chrome.storage.local.set(values),
+    storage: () => structuredClone(stored),
     state: () => structuredClone(stored.decisionMakerRunState),
-    message: (message, tabId = 1) => new Promise(resolve => messageListener(message, { tab: { id: tabId } }, resolve)),
+    message: (message, tabId = 7, windowId = 1) => new Promise(resolve =>
+      messageListener(message, { tab: { id: tabId, ...(windowId != null ? { windowId } : {}) } }, resolve)
+    ),
     advance: async time => {
       now = time;
       for (const [id, timer] of [...timers]) {
@@ -59,85 +179,282 @@ function harness() {
       await flush();
     },
     alarm: async () => { alarmListener({ name: 'dmf-next-profile' }); await flush(); },
+    closeWindow: async id => {
+      const win = openWindows.get(id);
+      openWindows.delete(id);
+      for (const tab of win?.tabs || []) {
+        tabRecords.delete(tab.id);
+        removedListener?.(tab.id);
+      }
+      windowRemovedListener?.(id);
+      await flush();
+    },
     flush
   };
 }
 
-const start = h => h.message({ type: 'START_SEARCH_RUN', domain: 'www.example.com', queries: ['owner', 'CEO', 'founder', 'director'] });
-const results = (h, id, links) => h.message({ type: 'GOOGLE_RESULTS_READY', links }, id);
+const start = (h, queries = ['owner', 'CEO', 'founder', 'director']) =>
+  h.message({ type: 'START_SEARCH_RUN', domain: 'www.example.com', queries, sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+const results = (h, id, links, records) =>
+  h.message({ type: 'GOOGLE_RESULTS_READY', links, records }, id);
 
-test('new tabs launch every 2–3 seconds while previous searches remain unfinished', async () => {
-  const h = harness();
+test('focuses Google search tab first then shows log window, and types subsequent queries in the same search tab with 1–2s delay', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
   await start(h);
-  await h.advance(1999);
+
+  // Order on start: focus Google search tab next to source tab (index 3, active: true), then open log window.
   assert.equal(h.created.length, 1);
-  await h.advance(3000);
-  await h.advance(6000);
-  await h.advance(9000);
-  assert.equal(h.created.length, 4);
-  assert.ok(h.created[1].time >= 2000 && h.created[1].time <= 3000);
-  assert.ok(h.created[2].time - h.created[1].time >= 2000 && h.created[2].time - h.created[1].time <= 3000);
-  assert.ok(h.created[3].time - h.created[2].time >= 2000 && h.created[3].time - h.created[2].time <= 3000);
-  assert.ok(h.created.every(tab => tab.active === true));
-  assert.equal(h.state().searchTabIds.length, 4);
+  assert.equal(h.created[0].windowId, 1);
+  assert.equal(h.created[0].index, 3);
+  assert.equal(h.created[0].active, true);
+  assert.match(h.created[0].url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
+
+  assert.equal(h.createdWindows.length, 1);
+  assert.match(h.createdWindows[0].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
+  assert.equal(h.createdWindows[0].focused, true);
+
+  const searchTabId = h.created[0].id;
+  const focusIdx = h.eventOrder.findIndex(e => e.type === 'windows.update' && e.id === 1 && e.focused === true);
+  const logIdx = h.eventOrder.findIndex(e => e.type === 'windows.create');
+  assert.ok(focusIdx !== -1 && logIdx > focusIdx);
+
+  // Advancing time without query 0 finishing must NOT send next query.
+  await h.advance(5000);
+  assert.equal(h.created.length, 1);
+  assert.equal(h.sentMessages.length, 0);
+
+  // Query 0 completes -> tab is NOT closed; rows saved; waits 1–2s before typing query 1 into search bar.
+  const alice = 'https://www.linkedin.com/in/alice/';
+  await results(h, searchTabId, [alice], [{ link: alice, div1: 'Owner, Co-Founder', div2: 'Leads Example, UK' }]);
   assert.equal(h.removed.length, 0);
-  assert.match(h.created[0].url, /example.com%20owner$/);
-});
+  assert.equal(h.state().savedRows.length, 1);
+  assert.equal(h.state().savedRows[0].title, 'Owner Co-Founder');
+  assert.equal(h.state().savedRows[0].description, 'Leads Example UK');
+  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,title,description\n${alice},Owner Co-Founder,Leads Example UK`);
 
-test('out-of-order concurrent results close their own tabs, dedupe, and wait for all queries', async () => {
-  const h = harness();
-  await start(h);
-  const a = 'https://www.linkedin.com/in/alice/';
-  const b = 'https://www.linkedin.com/in/bob/';
-  await results(h, 100, [a]);
-  assert.deepEqual(h.removed, [100]);
-  assert.equal(h.state().phase, 'searching');
-  await h.advance(3000);
-  await h.advance(6000);
-  await Promise.all([results(h, 102, [b]), results(h, 101, [a.toUpperCase()])]);
-  await h.flush();
-  assert.equal(h.state().profileLinks.length, 2);
-  assert.equal(h.created.length, 3);
-  await h.advance(9000);
-  await results(h, 103, []);
-  await h.flush();
-  assert.equal(h.state().phase, 'opening-profiles');
-  assert.equal(h.created.length, 5);
-    assert.equal(h.created[4].active, false);
-  assert.equal(h.removed.length, 4);
-  assert.equal(h.alarms[0].when, 39000);
-  await h.alarm();
-  assert.equal(h.created.length, 6);
-  assert.equal(h.created[5].url, b);
-  assert.equal(h.created[5].active, false);
-  assert.equal(h.state().running, true);
-  await h.message({ type: 'STOP_SEARCH_RUN' });
-  assert.equal(h.state().running, false);
-});
+  await h.advance(5999);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
 
-test('Stop cancels future launches and ignores late results', async () => {
-  const h = harness();
-  await start(h);
-  await h.message({ type: 'STOP_SEARCH_RUN' });
-  await h.advance(3000);
+  await h.advance(7000);
+  const queryMsgs1 = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
+  assert.equal(queryMsgs1.length, 1);
+  assert.equal(queryMsgs1[0].id, searchTabId);
+  assert.equal(queryMsgs1[0].message.queryText, 'example.com CEO');
+  assert.ok(queryMsgs1[0].time - 5000 >= 1000 && queryMsgs1[0].time - 5000 <= 2000);
   assert.equal(h.created.length, 1);
-  assert.equal((await results(h, 100, ['https://www.linkedin.com/in/alice/'])).accepted, false);
+
+  // Google search bar submit reloads without #dmf-run hash — GET_SEARCH_PAGE_CONTEXT still recognizes the same tab.
+  const ctx1 = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/search?q=example.com%20CEO' }, searchTabId, 1);
+  assert.equal(ctx1.activeSearch, true);
+
+  // Complete queries 1, 2, 3 in the SAME tab.
+  const bob = 'https://www.linkedin.com/in/bob/';
+  await results(h, searchTabId, [alice.toUpperCase(), bob], [{ link: bob, div1: 'CEO', div2: 'Chief Exec' }]);
+  assert.equal(h.state().savedRows.length, 2);
+  assert.equal(h.state().savedRows[0].profileUrl, alice);
+  assert.equal(h.removed.length, 0);
+
+  await h.advance(9000);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').at(-1).message.queryText, 'example.com founder');
+
+  await results(h, searchTabId, []);
+  await h.advance(11000);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').at(-1).message.queryText, 'example.com director');
+
+  // Final query finishes -> closes the single search tab and starts opening profiles.
+  await results(h, searchTabId, []);
+  assert.deepEqual(h.removed, [searchTabId]);
+  assert.equal(h.state().phase, 'opening-profiles');
+  assert.equal(h.created.length, 2);
+  assert.equal(h.created[1].windowId, 1);
+  assert.equal(h.created[1].active, false);
+  assert.equal(h.created[1].url, alice);
+});
+
+test('falls back to tabs.update on the same search tab if search bar message fails', async () => {
+  const h = harness({ withRuntimeGetUrl: true, nextQueryBarHandler: () => ({ ok: false }) });
+  await start(h, ['owner', 'CEO']);
+  const searchTabId = h.created[0].id;
+
+  await results(h, searchTabId, []);
+  await h.advance(2500);
+
+  assert.equal(h.created.length, 1);
+  assert.equal(h.updatedTabs.length, 1);
+  assert.equal(h.updatedTabs[0].id, searchTabId);
+  assert.match(h.updatedTabs[0].url, /example\.com%20CEO#dmf-run=.+&dmf-query=1$/);
+});
+
+test('each new run opens a brand new log window instead of reusing the previous run window', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await start(h, ['owner']);
+  const firstLogWinId = h.createdWindows[0].id;
+  await results(h, h.created[0].id, []);
+
+  await h.message({ type: 'START_SEARCH_RUN', domain: 'second.example', queries: ['founder'], sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+  assert.equal(h.createdWindows.length, 2);
+  assert.notEqual(h.createdWindows[1].id, firstLogWinId);
+  assert.match(h.createdWindows[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
+});
+
+test('Stop cancels pending 1–2s query delay, closes open search tab, and ignores late results', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await start(h);
+  const searchTabId = h.created[0].id;
+
+  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
+  await h.message({ type: 'STOP_SEARCH_RUN' });
+  await h.advance(5000);
+
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
+  assert.deepEqual(h.removed, [searchTabId]);
+  assert.equal((await results(h, searchTabId, ['https://www.linkedin.com/in/bob/'])).accepted, false);
   assert.equal(h.state().phase, 'stopped');
 });
 
-test('verification retains its tab while further queries keep launching', async () => {
-  const h = harness();
-  await start(h);
-  await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, 100);
-  await h.advance(3000);
-  assert.equal(h.created.length, 2);
-  assert.equal(h.removed.length, 0);
-  assert.deepEqual(h.state().verificationTabs, [100]);
+test('verification retains its tab, supports FOCUS_SEARCH_TAB, and resumes next query in search bar after completion', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await start(h, ['owner', 'CEO']);
+  const searchTabId = h.created[0].id;
+
+  const sorryCtx = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/sorry/index?continue=https://www.google.com/search' }, searchTabId, 1);
+  assert.equal(sorryCtx.activeSearch, true);
+
+  await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, searchTabId);
+  await h.advance(5000);
+  assert.equal(h.state().phase, 'waiting-verification');
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
+
+  const focused = await h.message({ type: 'FOCUS_SEARCH_TAB' });
+  assert.equal(focused.focused, true);
+  assert.equal(h.updatedTabs.at(-1).id, searchTabId);
+  assert.equal(h.updatedTabs.at(-1).active, true);
+
+  const returnCtx = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/search?q=example.com%20owner' }, searchTabId, 1);
+  assert.equal(returnCtx.activeSearch, true);
+
+  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
+  await h.advance(7000);
+  const queryMsgs = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
+  assert.equal(queryMsgs.length, 1);
+  assert.equal(queryMsgs[0].message.queryText, 'example.com CEO');
 });
 
-test('LinkedIn mode appends linkedin and focuses each newly launched search tab', async () => {
-  const h = harness();
-  await h.message({ type: 'START_SEARCH_RUN', domain: 'example.com', queries: ['owner'], linkedIn: true });
-  assert.equal(h.created[0].active, true);
-  assert.match(h.created[0].url, /example.com%20owner%20linkedin$/);
+test('openLinkedInProfiles=false completes cleanly without opening Google Sheets', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await h.message({ type: 'START_SEARCH_RUN', domain: 'example.com', queries: ['owner'], openLinkedInProfiles: false, sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+  const link = 'https://www.linkedin.com/in/alice/';
+  await results(h, h.created[0].id, [link], [{ link, div1: 'Founder', div2: 'Company description' }]);
+  await h.flush();
+
+  assert.equal(h.created.length, 1);
+  assert.equal(h.created.some(t => String(t.url).includes('sheets.new')), false);
+  assert.equal(h.state().running, false);
+  assert.equal(h.state().phase, 'complete');
+  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,title,description\n${link},Founder,Company description`);
+  assert.equal(h.sentMessages.at(-1).message.type, 'COPY_EXPORT_TEXT');
+});
+
+test('settings window opens and reuses settings.html and AI config stores skill + URL for Analyze Data', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    withFetch: true,
+    aiUrlText: '# fallback\nhttps://fallback.example/\n'
+  });
+
+  const win1 = await h.message({ type: 'OPEN_SETTINGS_WINDOW' });
+  assert.equal(win1.opened, true);
+  assert.equal(h.createdWindows.at(-1).url, 'chrome-extension://test-ext/settings.html');
+  const win2 = await h.message({ type: 'OPEN_SETTINGS_WINDOW' });
+  assert.equal(win2.windowId, win1.windowId);
+
+  await h.setStorage({ aiChatUrl: 'https://chatgpt.com/g/g-custom', aiSkillName: '$lead-analyzer' });
+  const cfg = await h.message({ type: 'GET_AI_CONFIG' });
+  assert.equal(cfg.ok, true);
+  assert.equal(cfg.url, 'https://chatgpt.com/g/g-custom');
+  assert.equal(cfg.skillName, '$lead-analyzer');
+
+  await start(h, ['owner']);
+  const link = 'https://www.linkedin.com/in/alice/';
+  await results(h, h.created[0].id, [link], [{ link, div1: 'Owner', div2: 'Acme' }]);
+  const runId = h.state().runId;
+
+  const opened = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
+  assert.equal(opened.opened, true);
+  assert.equal(opened.url, 'https://chatgpt.com/g/g-custom');
+  assert.equal(opened.skillName, '$lead-analyzer');
+  const aiTab = h.created.at(-1);
+  assert.equal(aiTab.url, 'https://chatgpt.com/g/g-custom');
+  assert.equal(aiTab.active, true);
+
+  const ctx = await h.message({ type: 'GET_AI_ANALYSIS_CONTEXT', url: 'https://chatgpt.com/g/g-custom' }, aiTab.id, aiTab.windowId);
+  assert.equal(ctx.active, true);
+  assert.equal(ctx.skillName, '$lead-analyzer');
+  assert.match(ctx.dataText, /^Company: example\.com\n\nprofile url,title,description/);
+
+  await h.message({ type: 'AI_ANALYSIS_STATUS', runId, done: true, level: 'success', message: 'Typed "$lead-analyzer", pasted data, and pressed Enter' }, aiTab.id, aiTab.windowId);
+  const ctxAfter = await h.message({ type: 'GET_AI_ANALYSIS_CONTEXT', url: 'https://chatgpt.com/g/g-custom' }, aiTab.id, aiTab.windowId);
+  assert.equal(ctxAfter.active, false);
+  assert.ok(h.state().logs.some(l => l.message.includes('$lead-analyzer')));
+});
+
+test('pause and resume halts searches cleanly and Stop while paused closes the search tab', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await start(h, ['owner', 'CEO', 'founder']);
+  const searchTabId = h.created[0].id;
+
+  // Query 0 finishes -> 1-2s delay timer is pending. Pause cancels it and holds phase='paused'.
+  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
+  const paused = await h.message({ type: 'PAUSE_SEARCH_RUN' });
+  assert.equal(paused.paused, true);
+  assert.equal(h.state().running, true);
+  assert.equal(h.state().phase, 'paused');
+
+  await h.advance(5000);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
+
+  // Resume triggers Query 1 in the same search tab.
+  const resumed = await h.message({ type: 'RESUME_SEARCH_RUN' });
+  assert.equal(resumed.resumed, true);
+  assert.equal(h.state().phase, 'searching');
+  const queryMsgs = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
+  assert.equal(queryMsgs.length, 1);
+  assert.equal(queryMsgs[0].message.queryText, 'example.com CEO');
+
+  // Pause while Query 1 is running, then Query 1 results arrive -> saved without advancing to Query 2.
+  await h.message({ type: 'PAUSE_SEARCH_RUN' });
+  await results(h, searchTabId, ['https://www.linkedin.com/in/bob/']);
+  assert.equal(h.state().profileLinks.length, 2);
+  assert.equal(h.state().phase, 'paused');
+  await h.advance(10000);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 1);
+
+  // Resume advances to Query 2.
+  await h.message({ type: 'RESUME_SEARCH_RUN' });
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 2);
+
+  // Pause again, then click Stop Search -> stops completely and closes the Google search tab.
+  await h.message({ type: 'PAUSE_SEARCH_RUN' });
+  await h.message({ type: 'STOP_SEARCH_RUN' });
+  assert.equal(h.state().running, false);
+  assert.equal(h.state().paused, false);
+  assert.equal(h.state().phase, 'stopped');
+  assert.deepEqual(h.removed, [searchTabId]);
+});
+
+test('resume nudges active search tab when paused mid-query and falls back to re-navigating if tab cannot respond', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  await start(h, ['owner', 'CEO']);
+  const searchTabId = h.created[0].id;
+
+  // Pause immediately while Query 0 is still active (no results yet -> resumeAction is null).
+  await h.message({ type: 'PAUSE_SEARCH_RUN' });
+  assert.equal(h.state().phase, 'paused');
+  assert.equal(h.state().resumeAction, null);
+
+  // Resume sends RESUME_GOOGLE_SEARCH when content script is reachable; if sendMessage fails, falls back to tabs.update.
+  await h.message({ type: 'RESUME_SEARCH_RUN' });
+  assert.equal(h.state().phase, 'searching');
+  assert.equal(h.updatedTabs.at(-1).id, searchTabId);
+  assert.match(h.updatedTabs.at(-1).url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
 });

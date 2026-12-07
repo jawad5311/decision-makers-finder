@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision Makers Finder — Settings</title>
+  <link rel="stylesheet" href="shared/styles.css">
+  <style>
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .settings-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      min-height: 0;
+    }
+
+    .settings-header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 18px 12px;
+      border-bottom: 1px solid var(--separator);
+    }
+
+    .settings-header img {
+      width: 30px;
+      height: 30px;
+      padding: 3px;
+      background: #EFEFF4;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      flex: 0 0 auto;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+    }
+
+    .settings-header h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .settings-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .settings-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 16px 18px;
+    }
+
+    .field-card {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field-label-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .field-hint {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .skill-preview {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-grouped-alt);
+      border: 1px solid var(--separator);
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .skill-preview code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-text);
+    }
+
+    .settings-footer {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--separator);
+    }
+
+    .save-status {
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-height: 16px;
+    }
+
+    .save-status[data-tone="success"] {
+      color: var(--success-text);
+    }
+
+    .save-status[data-tone="danger"] {
+      color: var(--danger-text);
+    }
+  </style>
+</head>
+<body>
+  <div class="settings-shell">
+    <header class="glass-bar settings-header">
+      <img src="icons/icon48.png" alt="">
+      <div>
+        <h1>Settings</h1>
+        <div class="settings-subtitle">Search behavior, queries, and AI analysis</div>
+      </div>
+    </header>
+
+    <main class="settings-body">
+      <section aria-labelledby="aiHeading">
+        <span class="section-label" id="aiHeading">AI Analysis</span>
+        <div class="grouped-card field-card">
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="aiSkillName">Skill Name</label>
+              <span class="field-hint">Typed verbatim before data</span>
+            </div>
+            <input id="aiSkillName" type="text" placeholder="e.g. @lead-analyst or $lead-analyst">
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="aiChatUrl">AI Chat URL</label>
+              <span class="field-hint">Opened by Analyze Data</span>
+            </div>
+            <input id="aiChatUrl" type="url" placeholder="https://chatgpt.com/">
+          </div>
+
+          <div class="skill-preview" id="skillPreview"></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="searchHeading">
+        <span class="section-label" id="searchHeading">Search &amp; Exclusions</span>
+        <div class="grouped-card field-card">
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="queries">Search Queries</label>
+              <span class="field-hint">One per line</span>
+            </div>
+            <textarea id="queries" placeholder="decision makers&#10;founder&#10;head of growth"></textarea>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="blacklist">Excluded Domains</label>
+              <span class="field-hint">One domain per line</span>
+            </div>
+            <textarea id="blacklist" style="min-height:74px" placeholder="example.com"></textarea>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="glass-bar settings-footer">
+      <div class="save-status" id="saveStatus" role="status" aria-live="polite"></div>
+      <button id="saveSettingsBtn" type="button" class="btn btn-primary">Save Settings</button>
+    </footer>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision Makers Finder — Activity</title>
+  <link rel="stylesheet" href="shared/styles.css">
+  <style>
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .monitor-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      min-height: 0;
+    }
+
+    /* Functional Header (Liquid Glass) */
+    .monitor-header {
+      position: relative;
+      z-index: 10;
+      flex: 0 0 auto;
+      padding: 14px 18px 12px;
+      border-bottom: 1px solid var(--separator);
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      padding: 3px;
+      background: #EFEFF4;
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      flex: 0 0 auto;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+    }
+
+    .title-stack {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .title-stack h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .domain-meta {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Current Task / Working On Strip */
+    .working-strip {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-grouped);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .working-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+
+    .working-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 160px;
+      flex: 1 1 auto;
+    }
+
+    .working-text-group {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .working-kicker {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .working-task {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .working-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .working-actions:not(:has(button:not([hidden]))) {
+      display: none;
+    }
+
+    .working-metrics {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .btn-compact {
+      min-height: 28px;
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: var(--radius-sm);
+    }
+
+    .progress-track {
+      margin-top: 8px;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--bg-control);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.25s ease, background-color 0.2s ease;
+    }
+
+    .progress-fill[data-tone="success"] {
+      background: var(--switch-on);
+    }
+
+    .progress-fill[data-tone="warning"] {
+      background: var(--warning-text);
+    }
+
+    .progress-fill[data-tone="danger"] {
+      background: var(--danger);
+    }
+
+    .inline-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .banner-main {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .inline-banner.visible {
+      display: flex;
+    }
+
+    .inline-banner[data-tone="warning"] {
+      background: var(--warning-soft);
+      color: var(--warning-text);
+    }
+
+    .inline-banner[data-tone="danger"] {
+      background: var(--danger-soft);
+      color: var(--danger-text);
+    }
+
+    .inline-banner[data-tone="success"] {
+      background: var(--success-soft);
+      color: var(--success-text);
+    }
+
+    .inline-banner svg {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+      margin-top: 1px;
+    }
+
+    /* Main Content Layer (opaque grouped panels) */
+    .monitor-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: minmax(150px, 0.42fr) minmax(210px, 0.58fr);
+      gap: 12px;
+      padding: 14px 18px;
+      overflow: hidden;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--separator);
+      flex: 0 0 auto;
+    }
+
+    .panel-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .count-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-control);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .panel-caption {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Activity Log */
+    .log-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 0;
+    }
+
+    .log-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .log-item {
+      display: grid;
+      grid-template-columns: 16px 1fr auto;
+      align-items: start;
+      gap: 8px;
+      padding: 6px 14px;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .log-item + .log-item {
+      border-top: 1px solid var(--separator);
+    }
+
+    .log-icon {
+      width: 14px;
+      height: 14px;
+      margin-top: 2px;
+      color: var(--text-tertiary);
+    }
+
+    .log-item[data-level="progress"] .log-icon { color: var(--accent-text); }
+    .log-item[data-level="success"] .log-icon { color: var(--success-text); }
+    .log-item[data-level="warning"] .log-icon { color: var(--warning-text); }
+    .log-item[data-level="error"] .log-icon { color: var(--danger-text); }
+
+    .log-content {
+      min-width: 0;
+    }
+
+    .log-message {
+      color: var(--text-primary);
+      font-weight: 500;
+      word-break: break-word;
+    }
+
+    .log-detail {
+      margin-top: 1px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      word-break: break-word;
+    }
+
+    .log-time {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+
+    /* Saved Data Table */
+    .table-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 12px;
+    }
+
+    .data-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--bg-grouped);
+      border-bottom: 1px solid var(--separator);
+      border-right: 1px solid var(--separator);
+      padding: 8px 10px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .data-table th:first-child,
+    .data-table td:first-child {
+      width: 38px;
+      padding-left: 14px;
+      color: var(--text-tertiary);
+    }
+
+    .data-table th:nth-child(2),
+    .data-table td:nth-child(2) {
+      width: 36%;
+    }
+
+    .data-table th:nth-child(3),
+    .data-table td:nth-child(3) {
+      width: 24%;
+    }
+
+    .data-table thead th:last-child,
+    .data-table tbody td:last-child {
+      border-right: 0;
+    }
+
+    .data-table tbody tr:nth-child(even) {
+      background: var(--bg-grouped-alt);
+    }
+
+    .data-table tbody td {
+      padding: 8px 10px;
+      vertical-align: top;
+      border-bottom: 1px solid var(--separator);
+      border-right: 1px solid var(--separator);
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+    }
+
+    .profile-link {
+      color: var(--accent-text);
+      text-decoration: none;
+      font-weight: 500;
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .profile-link:hover {
+      text-decoration: underline;
+    }
+
+    .profile-link:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+
+    .cell-muted {
+      color: var(--text-tertiary);
+    }
+
+    .empty-state {
+      padding: 24px 18px;
+      text-align: center;
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* Functional Footer Dock (Liquid Glass) */
+    .monitor-footer {
+      position: relative;
+      z-index: 10;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--separator);
+    }
+
+    .ai-destination {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .ai-destination svg {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      color: var(--text-tertiary);
+    }
+
+    .ai-destination-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ai-destination.is-missing {
+      color: var(--warning-text);
+    }
+
+    .ai-destination.is-missing svg {
+      color: var(--warning-text);
+    }
+
+    .footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    @media (max-width: 480px) {
+      .monitor-header, .monitor-footer {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+      .monitor-body {
+        padding: 12px 14px;
+      }
+      .monitor-footer {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .footer-actions {
+        justify-content: flex-end;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="monitor-shell">
+    <header class="glass-bar monitor-header">
+      <div class="title-row">
+        <div class="brand-lockup">
+          <img class="brand-icon" src="icons/icon48.png" alt="">
+          <div class="title-stack">
+            <h1>Decision Makers Finder</h1>
+            <div class="domain-meta" id="domainMeta">No active target</div>
+          </div>
+        </div>
+        <div class="title-actions">
+          <button id="openSettingsBtn" type="button" class="btn btn-secondary btn-compact">Settings…</button>
+          <span class="status-pill" id="phasePill" data-tone="neutral">
+            <span id="phaseLabel">Idle</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="working-strip" aria-live="polite">
+        <div class="working-top">
+          <div class="working-info">
+            <span class="spinner" id="workingSpinner" hidden aria-hidden="true"></span>
+            <div class="working-text-group">
+              <div class="working-kicker">Working On</div>
+              <div class="working-task" id="workingTask">Ready to search</div>
+            </div>
+          </div>
+          <span class="working-metrics tabular" id="workingMetrics">0 saved</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="working-actions">
+          <button id="forceNextBtn" type="button" class="btn btn-secondary btn-compact" hidden>Open Next Profile</button>
+          <button id="pauseResumeBtn" type="button" class="btn btn-secondary btn-compact" hidden>Pause</button>
+          <button id="stopBtn" type="button" class="btn btn-destructive btn-compact" hidden>Stop Search</button>
+        </div>
+      </div>
+
+      <div class="inline-banner" id="inlineBanner" role="status">
+        <span class="banner-main">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2.2 14.2 13H1.8L8 2.2Z"></path>
+            <path d="M8 6.4v3"></path>
+            <circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"></circle>
+          </svg>
+          <span id="inlineBannerText"></span>
+        </span>
+        <button id="showSearchWinBtn" type="button" class="btn btn-secondary btn-compact" hidden>Show Search Tab</button>
+      </div>
+    </header>
+
+    <main class="monitor-body">
+      <section class="panel grouped-card" aria-labelledby="logHeading">
+        <div class="panel-header">
+          <div class="panel-title-wrap">
+            <h2 class="panel-title" id="logHeading">Activity Log</h2>
+            <span class="count-badge tabular" id="logCountBadge">0</span>
+          </div>
+          <span class="panel-caption">Live steps</span>
+        </div>
+        <div class="log-scroll" id="logScroll">
+          <ol class="log-list" id="logList"></ol>
+          <div class="empty-state" id="logEmpty">Activity events will appear here when a search starts.</div>
+        </div>
+      </section>
+
+      <section class="panel grouped-card" aria-labelledby="dataHeading">
+        <div class="panel-header">
+          <div class="panel-title-wrap">
+            <h2 class="panel-title" id="dataHeading">Saved Sheet Data</h2>
+            <span class="count-badge tabular" id="dataCountBadge">0</span>
+          </div>
+          <span class="panel-caption" id="dataSaveStatus">Google Sheet columns · Auto-saved</span>
+        </div>
+        <div class="table-scroll" id="tableScroll">
+          <table class="data-table" id="dataTable" hidden>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Profile URL</th>
+                <th>Title</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody id="dataRows"></tbody>
+          </table>
+          <div class="empty-state" id="dataEmpty">Saved LinkedIn profiles will appear here as each search finishes.</div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="glass-bar monitor-footer">
+      <div class="ai-destination" id="aiDestination" title="Configured in ai-url.txt">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6"></circle>
+          <path d="M2.5 8h11M8 2a9.5 9.5 0 0 1 0 12M8 2a9.5 9.5 0 0 0 0 12"></path>
+        </svg>
+        <span class="ai-destination-text" id="aiDestinationText">Checking ai-url.txt…</span>
+      </div>
+
+      <div class="footer-actions">
+        <button id="copyDataBtn" type="button" class="btn btn-secondary" disabled>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+            <path d="M10.5 3.5V3a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path>
+          </svg>
+          <span id="copyDataLabel">Copy Data</span>
+        </button>
+        <button id="analyzeDataBtn" type="button" class="btn btn-primary" disabled>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2v2.2M8 11.8V14M2 8h2.2M11.8 8H14M3.8 3.8l1.6 1.6M10.6 10.6l1.6 1.6M12.2 3.8l-1.6 1.6M5.4 10.6l-1.6 1.6"></path>
+          </svg>
+          <span>Analyze Data</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="monitor.js"></script>
+</body>
+</html>

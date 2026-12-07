@@ -1,0 +1,4 @@
+# Paste the AI URL you want "Analyze Data" to open on the line below.
+# Lines starting with # are ignored. Example:
+# https://chatgpt.com/
+

@@ -1,9 +1,20 @@
 # Decision Makers Finder
 
-This Manifest V3 extension adds a floating **Find the Decision Makers** button to ordinary websites. It keeps the company website open and opens a new Google-search tab for each query, with a 2-second gap between launches. Launches continue independently of earlier tabs loading or being read; there is no three-tab limit.
+This Manifest V3 extension adds a floating **Find the Decision Makers** button to websites (and in the extension toolbar popup). Each new run opens a dedicated **Log Window** showing live progress, timestamped activity logs, and the collected rows (`profile url`, `title`, `description`) saved in real time.
 
-Each search tab closes after its LinkedIn profile links are collected. Results are deduplicated across all queries. After every query has launched and every search tab has finished, each unique profile opens in its own new tab with a random 10–15 second gap. A live unique-prospect count appears above the Stop button across eligible pages while the queue is running; the Stop button and count disappear when it finishes. A Google verification tab stays open for manual completion while the other queries continue launching; profile opening waits for its results too.
+## How it works
 
-The black popup provides an enable toggle, a one-query-per-line editor, progress text, and Start/Stop controls.
-
-The **LinkedIn** toggle appends `linkedin` to every Google query. Newly launched search tabs become the active tab as they open. Once Google research is complete, every LinkedIn profile opens in a background tab, so the extension never switches away from the user's current tab during profile viewing.
+1. Open any website and click **Find the Decision Makers** (on the page or in the extension popup).
+2. The extension opens a Google search tab right next to your starting tab and moves focus to it, then opens a new **Log Window** for that run.
+3. All search queries run sequentially inside that **one same Google search tab/window**:
+   - After the first query finishes collecting LinkedIn profile links (`profile url`, `title`, `description`), the extension saves the rows, waits **1–2 seconds**, and types the next query directly into the **Google search bar** in that same tab (falling back to updating the tab URL only if needed).
+   - If Google requests verification, that tab stays open so you can click **Show Search Tab** in the Log Window, complete verification, and continue automatically.
+4. Once all queries finish, the search tab closes:
+   - If **Open LinkedIn Profiles** is enabled, collected profiles open in background tabs every 15–30 seconds (up to 3 open profile tabs at a time).
+   - If **Open LinkedIn Profiles** is disabled, the run completes directly with all rows saved in the Log Window.
+5. Click **Settings…** (from the popup or Log Window) to open the **Settings Window**, where you can configure:
+   - Automation toggles (**Extension**, **LinkedIn**, **Open LinkedIn Profiles**)
+   - **Search Queries** and **Excluded Domains**
+   - **AI Chat URL** (also supports [`ai-url.txt`](ai-url.txt) as a fallback)
+   - **Skill Name** to invoke in the AI chat
+6. Click **Analyze Data** in the Log Window to open your configured **AI Chat URL**, automatically type the **Skill Name** exactly as written in Settings (if set), paste the collected data, and press **Enter**.

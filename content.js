@@ -3,6 +3,7 @@
   const START_BUTTON_ID = 'dmf-start-button';
   const STOP_BUTTON_ID = 'dmf-stop-button';
   const PROSPECT_COUNT_ID = 'dmf-prospect-count';
+  const STYLE_ID = 'dmf-floating-styles';
   const RUN_STATE_KEY = 'decisionMakerRunState';
   const DEFAULT_QUERY = 'decision makers';
   let enabled = true;
@@ -12,12 +13,23 @@
   let googlePageProcessing = false;
   let searchPageTabId = null;
   let searchPageRunId = null;
-  let searchPageUrl = null;
+  let searchPageKey = null;
+  let activePollTrigger = null;
+  let aiAutomationStarted = false;
+
+  function pageKeyFor(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      return `${u.origin}${u.pathname}${u.search}`;
+    } catch {
+      return rawUrl;
+    }
+  }
 
   function canProcessGooglePage() {
-    return enabled && runState.running === true && runState.runId === searchPageRunId && location.href === searchPageUrl &&
-      ['searching', 'waiting-verification'].includes(runState.phase) &&
-      (runState.searchTabIds || []).includes(searchPageTabId);
+    return enabled && runState.running === true && runState.runId === searchPageRunId && pageKeyFor(location.href) === searchPageKey &&
+      ['searching', 'waiting-verification', 'paused'].includes(runState.phase) &&
+      (runState.searchTabId === searchPageTabId || (runState.searchTabIds || []).includes(searchPageTabId));
   }
 
   const isGooglePage = () => /(^|\.)google\./i.test(location.hostname);
@@ -37,23 +49,132 @@
     return enabled && !runState.running && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted();
   }
 
+  function ensureStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      #${TOOLBAR_ID} {
+        position: fixed !important;
+        right: 24px !important;
+        bottom: 24px !important;
+        z-index: 2147483647 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-end !important;
+        gap: 8px !important;
+        pointer-events: auto !important;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif !important;
+      }
+      .dmf-pill-btn {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 8px !important;
+        min-height: 40px !important;
+        padding: 9px 16px !important;
+        border-radius: 12px !important;
+        font-family: inherit !important;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        line-height: 1.2 !important;
+        letter-spacing: -0.01em !important;
+        cursor: pointer !important;
+        white-space: nowrap !important;
+        box-sizing: border-box !important;
+        transition: transform 0.1s ease, background-color 0.14s ease, box-shadow 0.14s ease !important;
+      }
+      .dmf-pill-btn:active {
+        transform: scale(0.98) !important;
+      }
+      .dmf-pill-btn:focus-visible {
+        outline: 2px solid #58A6FF !important;
+        outline-offset: 2px !important;
+      }
+      #${START_BUTTON_ID} {
+        background: #0066D6 !important;
+        color: #FFFFFF !important;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+      }
+      #${START_BUTTON_ID}:hover {
+        background: #0074F0 !important;
+      }
+      #${PROSPECT_COUNT_ID} {
+        min-height: 34px !important;
+        padding: 7px 14px !important;
+        background: rgba(24, 24, 28, 0.88) !important;
+        -webkit-backdrop-filter: blur(20px) saturate(1.4) !important;
+        backdrop-filter: blur(20px) saturate(1.4) !important;
+        color: #F5F5F7 !important;
+        border: 1px solid rgba(255, 255, 255, 0.16) !important;
+        border-radius: 999px !important;
+        font-variant-numeric: tabular-nums !important;
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+      }
+      #${PROSPECT_COUNT_ID}:hover {
+        background: rgba(34, 34, 40, 0.94) !important;
+      }
+      #${STOP_BUTTON_ID} {
+        background: #D93829 !important;
+        color: #FFFFFF !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+      }
+      #${STOP_BUTTON_ID}:hover {
+        background: #E54535 !important;
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        #${PROSPECT_COUNT_ID} {
+          background: #18181C !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dmf-pill-btn {
+          transition: none !important;
+        }
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function ensureToolbar() {
+    ensureStyles();
     let toolbar = document.getElementById(TOOLBAR_ID);
     if (!toolbar) {
       toolbar = document.createElement('div');
       toolbar.id = TOOLBAR_ID;
-      toolbar.style.cssText = 'position:fixed!important;right:30px!important;bottom:30px!important;z-index:2147483647!important;display:flex;flex-direction:column;align-items:flex-start;gap:10px;pointer-events:auto!important;';
       document.body.appendChild(toolbar);
     }
     return toolbar;
   }
 
-  function makeButton(id, text, background) {
+  function makeIcon(pathMarkup) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.7');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = pathMarkup;
+    return svg;
+  }
+
+  function makeButton(id, text, iconMarkup) {
     const button = document.createElement('button');
     button.id = id;
     button.type = 'button';
-    button.textContent = text;
-    button.style.cssText = `width:210px;box-sizing:border-box;padding:12px 8px;background:${background};color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.35);pointer-events:auto;white-space:nowrap;`;
+    button.className = 'dmf-pill-btn';
+    if (iconMarkup) button.appendChild(makeIcon(iconMarkup));
+    const span = document.createElement('span');
+    span.textContent = text;
+    button.appendChild(span);
     button.addEventListener('mousedown', event => {
       event.stopImmediatePropagation();
       event.stopPropagation();
@@ -68,12 +189,27 @@
     document.getElementById(PROSPECT_COUNT_ID)?.remove();
 
     if (runState.running) {
-      const count = document.createElement('div');
-      count.id = PROSPECT_COUNT_ID;
-      count.textContent = `${runState.profileLinks?.length || 0}/${runState.totalProfilesFound || 0}`;
-      count.style.cssText = 'width:210px;box-sizing:border-box;padding:8px 10px;background:#161616;color:#fff;border:1px solid #8e44ad;border-radius:8px;font-size:13px;font-weight:700;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.25);';
-      ensureToolbar().appendChild(count);
-      const stopButton = makeButton(STOP_BUTTON_ID, 'Stop Decision Maker Search', '#c0392b');
+      const uniqueCount = runState.profileLinks?.length || 0;
+      const totalFound = runState.totalProfilesFound || 0;
+      const countButton = makeButton(
+        PROSPECT_COUNT_ID,
+        `${uniqueCount}/${totalFound} saved · Log`,
+        '<rect x="2.2" y="3" width="11.6" height="10" rx="2"></rect><path d="M5 7h6M5 9.8h4"></path>'
+      );
+      countButton.title = 'Open Log Window';
+      countButton.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        event.stopPropagation();
+        chrome.runtime.sendMessage({ type: 'OPEN_MONITOR_WINDOW' });
+      });
+      ensureToolbar().appendChild(countButton);
+
+      const stopButton = makeButton(
+        STOP_BUTTON_ID,
+        'Stop Search',
+        '<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"></rect>'
+      );
       stopButton.addEventListener('click', event => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -85,7 +221,11 @@
     }
 
     if (canShowStartButton()) {
-      const startButton = makeButton(START_BUTTON_ID, 'Find the Decision Makers', '#8e44ad');
+      const startButton = makeButton(
+        START_BUTTON_ID,
+        'Start Search',
+        '<circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3.3 3.3"></path>'
+      );
       startButton.addEventListener('click', event => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -126,7 +266,8 @@
       let container = anchor;
       for (let i = 0; i < 8 && container; i += 1) {
         const div1 = container.querySelector?.('div.YrbPuc');
-        const div2 = container.querySelector?.('div.VwiC3b.yXK7lf.p4wth.r025kc.Hdw6tb');
+        const div2 = container.querySelector?.('div.VwiC3b') ||
+          container.querySelector?.('[data-sncf="1"] div.yXK7lf, [data-sncf="1"] > div:not(.YrbPuc)');
         if (div1 || div2) {
           records.push({ link, div1: div1?.innerText?.trim() || '', div2: div2?.innerText?.trim() || '' });
           break;
@@ -136,6 +277,7 @@
     }
     return records;
   }
+
   function collectLinkedInProfiles() {
     // Search the complete document: Google may place results in different
     // containers (and dynamically move them while the page settles).
@@ -147,7 +289,11 @@
   async function reportGooglePage() {
     if (!enabled || !isGooglePage() || googlePageReported || googlePageProcessing) return;
     const marker = new URLSearchParams(location.hash.slice(1));
-    if (!marker.get('dmf-run') || !marker.has('dmf-query') || location.pathname !== '/search') return;
+    const hasMarker = Boolean(marker.get('dmf-run') && marker.has('dmf-query') && location.pathname === '/search');
+    const activeGooglePage = runState.running === true &&
+      ['searching', 'waiting-verification', 'paused'].includes(runState.phase) &&
+      (location.pathname === '/search' || location.pathname.startsWith('/sorry/'));
+    if (!hasMarker && !activeGooglePage) return;
     googlePageProcessing = true;
     let context;
     try {
@@ -163,22 +309,49 @@
     runState = context.state;
     searchPageTabId = context.tabId;
     searchPageRunId = context.state.runId;
-    searchPageUrl = location.href;
+    searchPageKey = pageKeyFor(location.href);
     let readyAt = null;
+    let reportedVerification = false;
+    let pollTimer = null;
     const startedAt = Date.now();
     const sendResults = () => {
       if (!canProcessGooglePage() || googlePageReported) return;
-      googlePageReported = true;
       const needsVerification = verificationRequired();
+      if (needsVerification) {
+        if (!reportedVerification) {
+          reportedVerification = true;
+          chrome.runtime.sendMessage({
+            type: 'GOOGLE_RESULTS_READY',
+            verificationRequired: true,
+            links: [],
+            records: []
+          });
+        }
+        if (!location.pathname.startsWith('/sorry/')) {
+          clearTimeout(pollTimer);
+          pollTimer = setTimeout(poll, 1000);
+        }
+        return;
+      }
+      googlePageReported = true;
+      activePollTrigger = null;
       chrome.runtime.sendMessage({
         type: 'GOOGLE_RESULTS_READY',
-        verificationRequired: needsVerification,
-        links: needsVerification ? [] : collectLinkedInProfiles(),
-        records: needsVerification ? [] : collectGoogleRecords()
+        verificationRequired: false,
+        links: collectLinkedInProfiles(),
+        records: collectGoogleRecords()
       });
     };
     const poll = () => {
-      if (!canProcessGooglePage() || googlePageReported || !isGooglePage()) return;
+      if (!canProcessGooglePage() || googlePageReported || !isGooglePage()) {
+        activePollTrigger = null;
+        return;
+      }
+      if (runState.phase === 'paused') {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, 300);
+        return;
+      }
       if (verificationRequired()) return sendResults();
       if (document.readyState === 'complete' && readyAt === null) {
         readyAt = Date.now();
@@ -188,7 +361,12 @@
       // Wait for the load event and a settling period so late-rendered result
       // anchors are included, but always report within a bounded interval.
       if ((readyAt !== null && now - readyAt >= 3500) || now - startedAt >= 15000) return sendResults();
-      setTimeout(poll, 250);
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll, 250);
+    };
+    activePollTrigger = () => {
+      clearTimeout(pollTimer);
+      poll();
     };
     if (document.readyState === 'loading') {
       window.addEventListener('load', () => setTimeout(poll, 250), { once: true });
@@ -197,35 +375,448 @@
     }
   }
 
-  function exportToSheet() {
-    if (!location.hostname.includes('docs.google.com') || !location.pathname.includes('/spreadsheets')) return;
-    chrome.runtime.sendMessage({ type: 'GET_SHEET_ROWS' }, async response => {
-      if (!response?.rows?.length) return;
-      const tsv = response.rows.map(row => row.map(value => String(value ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n');
-      try { await navigator.clipboard.writeText(tsv); } catch {}
-      const cell = document.querySelector('[role="gridcell"], .waffle-grid-container');
-      cell?.click();
-      const pasted = document.execCommand('paste');
-      if (!pasted) {
-        const notice = document.createElement('div');
-        notice.textContent = 'Sheet data copied. Click cell A1 and press Ctrl+V.';
-        notice.style.cssText = 'position:fixed;top:20px;right:20px;z-index:2147483647;padding:12px;background:#161616;color:#fff;border:1px solid #8e44ad;border-radius:8px;font:700 13px Arial';
-        document.body.appendChild(notice); setTimeout(() => notice.remove(), 5000);
-      }
-      chrome.runtime.sendMessage({ type: 'SHEET_EXPORT_DONE' });
-    });
+  function showFloatingNotice(id, text, timeoutMs) {
+    document.getElementById(id)?.remove();
+    const notice = document.createElement('div');
+    notice.id = id;
+    notice.setAttribute('role', 'status');
+    notice.style.cssText = 'position:fixed!important;right:24px!important;bottom:24px!important;z-index:2147483647!important;display:flex!important;align-items:center!important;gap:8px!important;padding:11px 16px!important;background:rgba(24,24,28,0.92)!important;-webkit-backdrop-filter:blur(20px) saturate(1.4)!important;backdrop-filter:blur(20px) saturate(1.4)!important;color:#F5F5F7!important;border:1px solid rgba(255,255,255,0.16)!important;border-radius:12px!important;font:600 13px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif!important;box-shadow:0 10px 28px rgba(0,0,0,0.28)!important;';
+    notice.textContent = text;
+    document.body?.appendChild(notice);
+    if (timeoutMs) setTimeout(() => notice.remove(), timeoutMs);
   }
 
   function showCompletionToast(state) {
-    const id = 'dmf-completion-toast';
-    document.getElementById(id)?.remove();
-    const toast = document.createElement('div');
-    toast.id = id;
-    toast.textContent = `Decision maker search complete: ${state.profileLinks?.length || 0}/${state.totalProfilesFound || 0}`;
-    toast.style.cssText = 'position:fixed!important;right:30px!important;bottom:30px!important;z-index:2147483647!important;padding:14px 18px;background:#161616;color:#fff;border:1px solid #8e44ad;border-radius:8px;font:700 14px Arial,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);';
-    document.body?.appendChild(toast);
-    setTimeout(() => toast.remove(), 2500);
+    showFloatingNotice(
+      'dmf-completion-toast',
+      `Search complete — ${state.profileLinks?.length || 0}/${state.totalProfilesFound || 0} profiles saved`,
+      3200
+    );
   }
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  function isElementVisible(el) {
+    if (!el || el.closest?.(`#${TOOLBAR_ID}`)) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 40 && rect.height > 16;
+  }
+
+  function findAiComposer() {
+    const selectors = [
+      '#prompt-textarea',
+      'div.ProseMirror[contenteditable="true"]',
+      'rich-textarea [contenteditable="true"]',
+      '.ql-editor[contenteditable="true"]',
+      '[contenteditable="true"][role="textbox"]',
+      'textarea[placeholder*="Ask" i]',
+      'textarea[placeholder*="Message" i]',
+      'textarea[placeholder*="Send" i]',
+      'textarea[placeholder*="Type" i]',
+      'div[contenteditable="true"]:not([aria-hidden="true"])',
+      'textarea:not([readonly]):not([disabled])'
+    ];
+    for (const selector of selectors) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (!el.disabled && isElementVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  function getEditorText(el) {
+    if (!el) return '';
+    return 'value' in el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')
+      ? String(el.value || '')
+      : String(el.innerText || el.textContent || '');
+  }
+
+  function focusEditorAtEnd(el, { click = false } = {}) {
+    if (document.activeElement !== el) el.focus();
+    if (click) el.click?.();
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const len = el.value.length;
+      el.setSelectionRange?.(len, len);
+      return;
+    }
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      const lastP = el.querySelector?.('p:last-of-type');
+      const targetNode = lastP || el;
+      range.selectNodeContents(targetNode);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+
+  function insertTextIntoEditor(el, text, { moveCaret = false } = {}) {
+    if (moveCaret || document.activeElement !== el) {
+      focusEditorAtEnd(el);
+    }
+    const isInput = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
+    const beforeText = getEditorText(el);
+    const beforeHtml = isInput ? '' : el.innerHTML;
+    let inserted = false;
+    try {
+      if (!isInput && text === '\n') {
+        inserted = document.execCommand('insertLineBreak', false, null) ||
+          document.execCommand('insertText', false, '\n');
+      } else {
+        inserted = document.execCommand('insertText', false, text);
+      }
+    } catch {
+      inserted = false;
+    }
+    if (inserted && (getEditorText(el) !== beforeText || (!isInput && el.innerHTML !== beforeHtml))) {
+      return;
+    }
+
+    if (isInput) {
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      const nextVal = `${beforeText}${text}`;
+      if (setter) setter.call(el, nextVal);
+      else el.value = nextVal;
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+
+    const target = el.querySelector?.('p:last-of-type') || el;
+    if (text === '\n') {
+      const p = document.createElement('p');
+      p.appendChild(document.createElement('br'));
+      el.appendChild(p);
+    } else {
+      target.appendChild(document.createTextNode(text));
+    }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  }
+
+  async function typeChar(el, ch) {
+    const keyOpts = { key: ch, bubbles: true, cancelable: true };
+    el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+    insertTextIntoEditor(el, ch);
+    el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+  }
+
+  function pasteTextIntoEditor(el, dataText) {
+    focusEditorAtEnd(el);
+    const isInput = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
+    const beforeLen = getEditorText(el).length;
+    const beforeHtml = isInput ? '' : el.innerHTML;
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', dataText);
+      const pasteEvent = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+      el.dispatchEvent(pasteEvent);
+    } catch {
+      // Fall back to direct text insertion below.
+    }
+    if (getEditorText(el).length <= beforeLen && (isInput || el.innerHTML === beforeHtml)) {
+      insertTextIntoEditor(el, dataText);
+    }
+  }
+
+  function findVisibleSkillDropdown() {
+    const containers = document.querySelectorAll(
+      '[role="listbox"], [role="menu"], .cdk-overlay-container .cdk-overlay-pane, [data-radix-popper-content-wrapper], .tippy-box, [data-testid*="mention" i], [data-testid*="skill" i]'
+    );
+    for (const el of containers) {
+      if (isElementVisible(el)) return el;
+    }
+    return null;
+  }
+
+  function findSkillOption(skillName) {
+    const needle = String(skillName || '').trim().replace(/^[@$/]+/, '').toLowerCase();
+    const optionSelectors = [
+      '[role="listbox"] [role="option"]',
+      '[role="menu"] [role="menuitem"]',
+      '[role="menu"] [role="menuitemradio"]',
+      '[role="listbox"] li',
+      '[role="menu"] li',
+      '.cdk-overlay-container mat-option',
+      '.cdk-overlay-container [role="option"]',
+      '.cdk-overlay-container [role="menuitem"]',
+      '.cdk-overlay-container button',
+      '[data-radix-popper-content-wrapper] [role="option"]',
+      '[data-radix-popper-content-wrapper] [role="menuitem"]',
+      '[data-radix-popper-content-wrapper] button',
+      '.tippy-box [role="option"]',
+      '.tippy-box button',
+      '[data-testid*="mention" i] [role="option"]',
+      '[data-testid*="mention" i] button',
+      '[data-testid*="skill" i] [role="option"]',
+      '[data-testid*="skill" i] button'
+    ];
+    const candidates = [];
+    for (const selector of optionSelectors) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (isElementVisible(el) && !candidates.includes(el)) candidates.push(el);
+      }
+    }
+    if (!candidates.length) return null;
+    if (needle) {
+      const match = candidates.find(el => {
+        const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+        return text === needle || text.includes(needle);
+      });
+      if (match) return match;
+    }
+    return candidates.find(el => el.getAttribute('aria-selected') === 'true' || el.hasAttribute('data-highlighted')) || candidates[0];
+  }
+
+  async function selectSkillFromDropdown(composer, skillName) {
+    const deadline = Date.now() + 4000;
+    let option = null;
+    while (Date.now() < deadline) {
+      option = findSkillOption(skillName);
+      if (option) break;
+      await sleep(100);
+    }
+    if (option) {
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      option.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+      option.click();
+      await sleep(350);
+      return true;
+    }
+    const dropdownOpen = Boolean(
+      findVisibleSkillDropdown() ||
+      composer.getAttribute('aria-expanded') === 'true' ||
+      composer.getAttribute('aria-activedescendant')
+    );
+    if (dropdownOpen) {
+      // Some chat UIs expose the menu but not its options in the DOM. In that
+      // case, use the menu's keyboard contract: highlight the first result and
+      // press Enter to select it. This Enter is consumed by the open menu and
+      // does not submit the chat message.
+      const arrowDown = { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true, cancelable: true };
+      const enter = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      composer.dispatchEvent(new KeyboardEvent('keydown', arrowDown));
+      composer.dispatchEvent(new KeyboardEvent('keyup', arrowDown));
+      composer.dispatchEvent(new KeyboardEvent('keydown', enter));
+      composer.dispatchEvent(new KeyboardEvent('keypress', enter));
+      composer.dispatchEvent(new KeyboardEvent('keyup', enter));
+      await sleep(350);
+      return true;
+    }
+    return false;
+  }
+
+  function findSendButton(composer) {
+    const scope = composer.closest('form') || composer.parentElement?.parentElement?.parentElement || document;
+    const selectors = [
+      'button[data-testid="send-button"]',
+      'button.send-button',
+      'button[aria-label*="Send" i]',
+      'button[aria-label*="Submit" i]',
+      'button[type="submit"]'
+    ];
+    for (const root of [scope, document]) {
+      for (const selector of selectors) {
+        for (const btn of root.querySelectorAll(selector)) {
+          if (!btn.disabled && btn.getAttribute('aria-disabled') !== 'true' && isElementVisible(btn)) {
+            return btn;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function triggerEnterAndSubmit(composer) {
+    focusEditorAtEnd(composer);
+    const enterInit = {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true
+    };
+    composer.dispatchEvent(new KeyboardEvent('keydown', enterInit));
+    composer.dispatchEvent(new KeyboardEvent('keypress', enterInit));
+    composer.dispatchEvent(new KeyboardEvent('keyup', enterInit));
+  }
+
+  async function runAiAnalysisAutomation() {
+    if (aiAutomationStarted || isGooglePage()) return;
+    let context;
+    try {
+      context = await chrome.runtime.sendMessage({ type: 'GET_AI_ANALYSIS_CONTEXT', url: location.href });
+    } catch {
+      return;
+    }
+    if (!context?.active) return;
+    aiAutomationStarted = true;
+
+    let composer = null;
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      composer = findAiComposer();
+      if (composer) break;
+      await sleep(250);
+    }
+
+    if (!composer) {
+      showFloatingNotice('dmf-ai-notice', 'AI chat input not found — collected data is ready on your clipboard.', 5000);
+      chrome.runtime.sendMessage({
+        type: 'AI_ANALYSIS_STATUS',
+        runId: context.runId,
+        failed: true,
+        level: 'warning',
+        message: 'Could not find chat input on AI page',
+        detail: 'Paste the collected data manually from your clipboard.'
+      }).catch(() => undefined);
+      return;
+    }
+
+    const skillName = String(context.skillName || '').trim();
+    const dataText = String(context.dataText || '');
+
+    focusEditorAtEnd(composer, { click: true });
+    await sleep(80);
+    if (skillName) {
+      // Type the configured skill character by character so mention/skill
+      // autocomplete has a chance to render its dropdown.
+      for (let i = 0; i < skillName.length; i += 1) {
+        const ch = skillName[i];
+        await typeChar(composer, ch);
+        if (i === 0 && /[@$/]/.test(ch)) {
+          await sleep(350);
+        } else if (ch === ' ') {
+          await sleep(100);
+        } else {
+          await sleep(45);
+        }
+      }
+      const selected = await selectSkillFromDropdown(composer, skillName);
+      if (!selected) {
+        chrome.runtime.sendMessage({
+          type: 'AI_ANALYSIS_STATUS',
+          runId: context.runId,
+          failed: true,
+          level: 'warning',
+          message: `Could not select skill "${skillName}" from the chat dropdown`,
+          detail: 'The collected data was not submitted. Select the skill manually and try Analyze Data again.'
+        }).catch(() => undefined);
+        showFloatingNotice('dmf-ai-notice', `Could not select skill "${skillName}"`, 5000);
+        return;
+      }
+      focusEditorAtEnd(composer);
+      // Two line breaks leave a readable gap between the selected skill and
+      // the profile data before the message is submitted.
+      insertTextIntoEditor(composer, '\n', { moveCaret: true });
+      await sleep(60);
+      insertTextIntoEditor(composer, '\n', { moveCaret: true });
+      await sleep(120);
+    }
+
+    if (dataText) {
+      pasteTextIntoEditor(composer, dataText);
+      await sleep(250);
+    }
+
+    const preSubmitLen = getEditorText(composer).length;
+    triggerEnterAndSubmit(composer);
+    await sleep(200);
+
+    if (getEditorText(composer).length >= preSubmitLen && preSubmitLen > 0) {
+      const sendBtn = findSendButton(composer);
+      sendBtn?.click();
+    }
+
+    chrome.runtime.sendMessage({
+      type: 'AI_ANALYSIS_STATUS',
+      runId: context.runId,
+      done: true,
+      level: 'success',
+      message: skillName
+        ? `Typed "${skillName}", pasted data, and pressed Enter`
+        : 'Pasted data into AI chat and pressed Enter'
+    }).catch(() => undefined);
+  }
+
+  function runNextGoogleQueryInSearchBar(queryText) {
+    const searchInput = document.querySelector('textarea[name="q"], input[name="q"]');
+    if (!searchInput) return false;
+    const prevKey = pageKeyFor(location.href);
+    searchInput.focus();
+    const proto = searchInput.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(searchInput, queryText);
+    else searchInput.value = queryText;
+    searchInput.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: queryText }));
+    searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    setTimeout(() => {
+      const form = searchInput.closest('form') || document.querySelector('form[action="/search"]');
+      const submitBtn = form?.querySelector('button[type="submit"], input[type="submit"], button[aria-label*="Search" i]');
+      if (form) {
+        try {
+          HTMLFormElement.prototype.submit.call(form);
+        } catch {
+          if (submitBtn && isElementVisible(submitBtn)) submitBtn.click();
+          else triggerEnterAndSubmit(searchInput);
+        }
+      } else if (submitBtn && isElementVisible(submitBtn)) {
+        submitBtn.click();
+      } else {
+        triggerEnterAndSubmit(searchInput);
+      }
+
+      // If Google uses SPA navigation without reloading the page, watch for URL changes up to 8s.
+      let checks = 0;
+      const watchSpaNavigation = () => {
+        if (pageKeyFor(location.href) !== prevKey) {
+          googlePageReported = false;
+          googlePageProcessing = false;
+          reportGooglePage();
+          return;
+        }
+        checks += 1;
+        if (checks < 25) setTimeout(watchSpaNavigation, 300);
+      };
+      setTimeout(watchSpaNavigation, 400);
+    }, 100);
+
+    return true;
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === 'RUN_NEXT_GOOGLE_QUERY') {
+      const ok = runNextGoogleQueryInSearchBar(String(message.queryText || ''));
+      sendResponse({ ok });
+      return;
+    }
+    if (message?.type === 'RESUME_GOOGLE_SEARCH') {
+      if (message.state) runState = message.state;
+      if (activePollTrigger && !googlePageReported) {
+        activePollTrigger();
+      } else {
+        googlePageReported = false;
+        googlePageProcessing = false;
+        reportGooglePage();
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+    if (message?.type !== 'COPY_EXPORT_TEXT') return;
+    navigator.clipboard.writeText(String(message.text || ''))
+      .then(() => sendResponse({ copied: true }))
+      .catch(error => sendResponse({ copied: false, error: String(error) }));
+    return true;
+  });
 
   chrome.storage.local.get({ enabled: true, queries: [DEFAULT_QUERY], blacklist: [], [RUN_STATE_KEY]: { running: false, phase: 'idle' } }, result => {
     enabled = result.enabled !== false;
@@ -236,7 +827,7 @@
     runState = result[RUN_STATE_KEY];
     renderControls();
     reportGooglePage();
-    exportToSheet();
+    runAiAnalysisAutomation();
   });
 
   chrome.storage.onChanged.addListener(changes => {
@@ -250,9 +841,11 @@
       const previous = runState;
       runState = changes[RUN_STATE_KEY].newValue || { running: false, phase: 'idle' };
       if (previous.running && !runState.running && runState.phase === 'complete') showCompletionToast(runState);
+      if (previous.phase === 'paused' && runState.phase === 'searching') {
+        if (activePollTrigger && !googlePageReported) activePollTrigger();
+        else if (!googlePageReported && !googlePageProcessing) reportGooglePage();
+      }
     }
     renderControls();
   });
 })();
-
-
