@@ -378,6 +378,26 @@ export function extractChannelFolderName(channelUrlOrHandle, fallbackDomain = ''
   return sanitize(String(fallbackDomain || '').replace(/[^a-z0-9.-]/gi, '_')) || 'run';
 }
 
+export function resolveRunOutputPaths(channelDir, customOut = '') {
+  if (customOut) {
+    const outJsonPath = path.resolve(customOut);
+    return {
+      jsonPath: outJsonPath,
+      csvPath: outJsonPath.replace(/\.json$/i, '') + '.csv'
+    };
+  }
+  let index = 1;
+  while (true) {
+    const baseName = index === 1 ? 'raw' : `raw-${index}`;
+    const candidateJson = path.join(channelDir, `${baseName}.json`);
+    const candidateCsv = path.join(channelDir, `${baseName}.csv`);
+    if (!fs.existsSync(candidateJson) && !fs.existsSync(candidateCsv)) {
+      return { jsonPath: candidateJson, csvPath: candidateCsv };
+    }
+    index += 1;
+  }
+}
+
 export function parseCliArgs(argv) {
   const args = {
     domain: '',
@@ -615,12 +635,8 @@ export async function runOrchestratedSearch(options) {
               domain
             );
             const channelDir = path.join(RUNS_DIR, channelFolderName);
-            const safeSlug = domain.replace(/[^a-z0-9.-]/gi, '_');
-            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            const outJsonPath = options.out
-              ? path.resolve(options.out)
-              : path.join(channelDir, `${safeSlug}-${stamp}-search.json`);
-            const outCsvPath = outJsonPath.replace(/\.json$/i, '') + '.csv';
+            fs.mkdirSync(channelDir, { recursive: true });
+            const { jsonPath: outJsonPath, csvPath: outCsvPath } = resolveRunOutputPaths(channelDir, options.out);
             fs.mkdirSync(path.dirname(outJsonPath), { recursive: true });
 
             const resultPayload = {

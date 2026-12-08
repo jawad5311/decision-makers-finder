@@ -9,6 +9,7 @@ import {
   RUNS_DIR,
   normalizeDomain,
   extractChannelFolderName,
+  resolveRunOutputPaths,
   buildBridgeHtml,
   parseCliArgs,
   findChromeProfileWithExtension,
@@ -58,6 +59,16 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
   assert.equal(extractChannelFolderName('', 'example.com'), 'example.com');
   assert.equal(path.basename(RUNS_DIR), 'runs');
   assert.equal(path.basename(path.dirname(RUNS_DIR)), 'decision-makers-finder');
+
+  const tmpRunsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-run-paths-'));
+  const firstPaths = resolveRunOutputPaths(tmpRunsDir);
+  assert.equal(path.basename(firstPaths.jsonPath), 'raw.json');
+  assert.equal(path.basename(firstPaths.csvPath), 'raw.csv');
+  fs.writeFileSync(firstPaths.jsonPath, '{}');
+  const secondPaths = resolveRunOutputPaths(tmpRunsDir);
+  assert.equal(path.basename(secondPaths.jsonPath), 'raw-2.json');
+  assert.equal(path.basename(secondPaths.csvPath), 'raw-2.csv');
+  fs.rmSync(tmpRunsDir, { recursive: true, force: true });
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
   assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
   assert.equal(args.rawQueries, true);

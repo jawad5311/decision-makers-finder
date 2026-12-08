@@ -47,7 +47,7 @@ node orchestrator/run-search.mjs --domain <domain> --channel-url "<youtube-chann
 (Omit `--channel-url` when researching a standalone company website.)
 
 Optional flags when requested by the user:
-- `--channel-url "<url>"` or `--channel-handle "<@handle>"` — stores all scraped search JSON/CSV files inside `runs/<handle>/` (without the leading `@`, at the project root; falls back to `runs/<domain>/` when omitted).
+- `--channel-url "<url>"` or `--channel-handle "<@handle>"` — stores scraped `raw.json` and `raw.csv` files inside `runs/<handle>/` (without the leading `@`, at the project root; falls back to `runs/<domain>/` when omitted).
 - `--extra-query "<query>"` (repeatable) or `--extra-queries "<q1>;;<q2>"` — append extra queries to the extension's saved Settings queries for this run only (deduplicated case-insensitively without replacing Settings).
 - `--raw-queries` — search Google using the exact `--query` / `--queries` strings without prepending `<domain>` (used for follow-up person + title LinkedIn lookups such as `'"Zana Hajdini" Producer linkedin'`).
 - `--query "<query>"` (repeatable) or `--queries "<q1>;;<q2>"` or `--queries-file <path>` — override the extension's saved Settings queries.
@@ -70,7 +70,7 @@ Before running Step 1, check `businessName`, `youtubeChannelLink`, `website`, `c
 - Runs all search queries sequentially in a **minimized** Chrome window using the user's real Chrome session so their active work is undisturbed.
 - Extracts `profileUrl`, `heading` (`h3.LC20lb`), `title` (`div.YrbPuc`), and `description` (`div.VwiC3b`) for every LinkedIn result.
 - **CAPTCHA handling:** If Google shows `/sorry/` or a CAPTCHA challenge, the extension automatically restores and focuses the Chrome search window so the user can solve it, and prints a `[DMF] CAPTCHA / VERIFICATION NEEDED` message. **Never attempt to bypass a CAPTCHA.** Wait for the user to complete verification in Chrome; once solved, the extension re-minimizes the window and finishes the remaining queries.
-- Saves the collected JSON and CSV into `runs/<handle>/` (without `@`, at the project root — or `runs/<domain>/` when no channel handle is given) and prints the full JSON payload to stdout (including `channelFolder`).
+- Saves the collected `raw.json` and `raw.csv` (or `raw-2.json`/`raw-2.csv` for follow-up runs in the same folder) into `runs/<handle>/` (without `@`, at the project root — or `runs/<domain>/` when no channel handle is given) and prints the full JSON payload to stdout (including `channelFolder`).
 
 ## Step 2: Evaluate and rank collected profiles (`decision-makers-finder-skill`)
 
@@ -85,7 +85,7 @@ Load and strictly follow `decision-makers-finder-skill` (`.agents/skills/decisio
 
 Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
 
-1. Write the evaluated output inside the channel's run folder (`runs/<handle>/<domain>-evaluated.json`, or `runs/<domain>/<domain>-evaluated.json` for standalone domains) using this JSON schema:
+1. Write the evaluated output inside the channel's run folder (`runs/<handle>/evaluated_profiles.json`, or `runs/<domain>/evaluated_profiles.json` for standalone domains) using this JSON schema:
    ```json
    {
      "channelUrl": "https://www.youtube.com/@TargetChannel",
@@ -121,7 +121,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    - By default, **only `confirmed` contacts with `relevancy: "Decision Maker"` are uploaded to the Google Sheet**. Contacts with `relevancy: "Relevant"` (and `unconfirmed` profiles) are **not** synced to the sheet—display them only in the final output tables so the user can add them manually if desired.
 2. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
    ```powershell
-   node orchestrator/google-sheets.mjs sync --input runs/<handle>/<domain>-evaluated.json
+   node orchestrator/google-sheets.mjs sync --input runs/<handle>/evaluated_profiles.json
    ```
    - Automatically filters to `Decision Maker` contacts only (skipping `Relevant` contacts), finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched `Decision Maker` contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
    - Populates `First Name`, `Last Name`, `Relevancy` (`Decision Maker`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (leaving all other columns blank for now).
