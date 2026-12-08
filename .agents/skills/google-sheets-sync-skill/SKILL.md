@@ -45,18 +45,20 @@ node orchestrator/google-sheets.mjs sync --input <path-to-evaluated.json> [--cha
 
 Optional flags:
 - `--channel-url <url>` (or `channelUrl` in the JSON) — YouTube channel URL used to locate existing channel row(s) in `YouTube Channel Link` (falls back to matching `Website` if omitted).
+- `--include-relevant` — also sync contacts classified as `Relevant` (default: **only `Decision Maker` contacts** are synced to Google Sheets; `Relevant` contacts are shown on-screen only).
 - `--include-unconfirmed` — include `unconfirmed` rows in addition to `confirmed` contacts (default: `confirmed` only).
 - `--sheet-url <url>` — override `google-sheet-url.txt` for a single run.
 - `--sheet-name "<tab>"` — target a specific tab by title instead of `gid` / first tab.
 - `--allow-duplicates` — disable duplicate skipping when appending to an unmatched sheet.
 
 ### Channel-row upsert behavior
-1. Finds all existing rows matching the channel's `YouTube Channel Link` (or `Website` fallback).
-2. For each confirmed contact, checks the `LinkedIn` column across those matching rows:
+1. Filters evaluated contacts to **`Decision Maker` only** by default (skipping `Relevant` contacts so they are only displayed in chat output unless `--include-relevant` is passed).
+2. Finds all existing rows matching the channel's `YouTube Channel Link` (or `Website` fallback).
+3. For each qualifying `Decision Maker` contact, checks the `LinkedIn` column across those matching rows:
    - **LinkedIn match found**: updates only the contact fields in place (`First Name`, `Last Name`, `Relevancy`, `Title / Role`, `LinkedIn`, plus channel fields `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `Lead Type` if blank) without overwriting existing emails, phones, or tags.
    - **No LinkedIn match**: inserts new rows directly underneath the channel's row block via `insertDimension` (`ROWS`) and writes the new contact data.
-3. If a contact's name is missing or `Name unavailable`, extracts `First Name` and `Last Name` from the LinkedIn `/in/<slug>` URL (stripping trailing numeric/hash IDs).
-4. Currently writes these 11 columns per new contact (leaving all other columns blank): `First Name`, `Last Name`, `Relevancy` (`Decision Maker` or `Relevant`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (copying `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, and `Lead Type` from the main channel row).
+4. If a contact's name is missing or `Name unavailable`, extracts `First Name` and `Last Name` from the LinkedIn `/in/<slug>` URL (stripping trailing numeric/hash IDs).
+5. Currently writes these 11 columns per new contact (leaving all other columns blank): `First Name`, `Last Name`, `Relevancy` (`Decision Maker`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (copying `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, and `Lead Type` from the main channel row).
 
 ## Columns in the Google Sheet
 

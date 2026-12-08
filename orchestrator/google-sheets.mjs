@@ -509,6 +509,7 @@ export function normalizeEvaluatedRows(
   {
     headers = DEFAULT_HEADERS,
     includeUnconfirmed = false,
+    includeRelevant = false,
     mainBusinessName = '',
     mainWebsite = '',
     mainYoutube = '',
@@ -523,7 +524,9 @@ export function normalizeEvaluatedRows(
   const subscribers = String(mainSubscribers ?? payload?.subscribers ?? '').trim();
   const country = String(mainCountry || payload?.country || '').trim();
   const leadType = String(mainLeadType || payload?.leadType || '').trim();
-  const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
+  const contacts = extractContactsFromPayload(payload, { includeUnconfirmed }).filter(
+    item => includeRelevant || resolveRelevancy(item) === 'Decision Maker'
+  );
 
   return contacts.map(item => {
     const { firstName, lastName } = resolveContactName(item);
@@ -583,6 +586,7 @@ export async function appendEvaluatedRows({
   payload,
   channelUrl = '',
   includeUnconfirmed = false,
+  includeRelevant = false,
   sheetUrl = '',
   sheetUrlFile = DEFAULT_SHEET_URL_FILE,
   sheetName = '',
@@ -642,7 +646,11 @@ export async function appendEvaluatedRows({
   const leadTypeCol = findCol('lead type', 18);
   const upworkJobDescCol = findCol('upwork job desc', 19);
 
-  const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
+  const allContacts = extractContactsFromPayload(payload, { includeUnconfirmed });
+  const contacts = allContacts.filter(
+    contact => includeRelevant || resolveRelevancy(contact) === 'Decision Maker'
+  );
+  const skippedNonDecisionMakers = allContacts.length - contacts.length;
   const targetChannelKey = normalizeChannelUrl(
     channelUrl || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || ''
   );
@@ -906,7 +914,8 @@ export async function appendEvaluatedRows({
     updatedCount,
     addedCount: rowsToInsert.length,
     skippedDuplicates,
-    totalInputRows: contacts.length
+    skippedNonDecisionMakers,
+    totalInputRows: allContacts.length
   };
 }
 
@@ -1097,6 +1106,7 @@ function parseCliArgs(argv) {
     input: '',
     channelUrl: '',
     includeUnconfirmed: false,
+    includeRelevant: false,
     sheetUrl: '',
     sheetUrlFile: DEFAULT_SHEET_URL_FILE,
     sheetName: '',
@@ -1110,6 +1120,7 @@ function parseCliArgs(argv) {
     if (arg === '--input' || arg === '-i') opts.input = next() || '';
     else if (arg === '--channel-url' || arg === '--youtube') opts.channelUrl = next() || '';
     else if (arg === '--include-unconfirmed') opts.includeUnconfirmed = true;
+    else if (arg === '--include-relevant') opts.includeRelevant = true;
     else if (arg === '--sheet-url') opts.sheetUrl = next() || '';
     else if (arg === '--sheet-url-file') opts.sheetUrlFile = path.resolve(next() || DEFAULT_SHEET_URL_FILE);
     else if (arg === '--sheet-name' || arg === '--tab') opts.sheetName = next() || '';
@@ -1152,7 +1163,7 @@ async function main() {
     console.log(JSON.stringify(res, null, 2));
     return;
   }
-  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|lookup|sync|append> [--channel-url <url>] [--input <file.json>] [--include-unconfirmed] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
+  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|lookup|sync|append> [--channel-url <url>] [--input <file.json>] [--include-unconfirmed] [--include-relevant] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
   process.exit(1);
 }
 

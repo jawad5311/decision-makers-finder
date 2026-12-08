@@ -488,7 +488,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
 
   const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=0';
 
-  // Multi-row channel: Clayton Collins matches row 3 (index 2), Sarah Connor is new and inserted at row 4 (index 3) above Lab Coat Agents.
+  // Multi-row channel: Clayton Collins (Decision Maker) matches row 3 (index 2), Sarah Connor (Decision Maker) is new and inserted at row 4 (index 3) above Lab Coat Agents, while Bob Junior (Relevant) is skipped by default.
   const payload = {
     channelUrl: 'https://www.youtube.com/@HousingWire/',
     company: 'HousingWire',
@@ -503,6 +503,12 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
       {
         person: 'Name unavailable',
         linkedinUrl: 'https://www.linkedin.com/in/sarah-connor-9988a12/',
+        relevantTitle: 'Marketing Director',
+        relevancy: 'Decision Maker'
+      },
+      {
+        person: 'Bob Junior',
+        linkedinUrl: 'https://www.linkedin.com/in/bob-junior-112233/',
         relevantTitle: 'Marketing Coordinator',
         relevancy: 'Relevant'
       }
@@ -521,6 +527,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.deepEqual(res1.matchedRowNumbers, [2, 3]);
   assert.equal(res1.updatedCount, 1);
   assert.equal(res1.addedCount, 1);
+  assert.equal(res1.skippedNonDecisionMakers, 1);
   assert.equal(res1.insertedAtRow, 4);
 
   // Row 3 (index 2) updated title/relevancy/LinkedIn while preserving email, subscribers, YouTube link, and tags!
@@ -530,12 +537,12 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Tags')], 'individual');
 
-  // Row 4 (index 3) is the newly inserted contact with the 11 populated fields and all other columns blank.
+  // Row 4 (index 3) is the newly inserted Decision Maker contact with the 11 populated fields and all other columns blank.
   const insertedRow = sheetValues[3];
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('First Name')], 'Sarah');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Last Name')], 'Connor');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Relevancy')], 'Relevant');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'Marketing Coordinator');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Relevancy')], 'Decision Maker');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'Marketing Director');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Business Name')], 'HousingWire');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '8970');

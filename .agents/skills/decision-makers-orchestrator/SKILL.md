@@ -1,6 +1,6 @@
 ---
 name: decision-makers-orchestrator
-description: End-to-end decision-maker research orchestrator. Takes one or more YouTube channel URLs (looking up the channel's Website from the Google Sheet first) or company URLs, runs Google LinkedIn searches in the user's real Chrome browser in the background (auto-focusing Chrome only if Google CAPTCHA appears), evaluates and ranks profiles using decision-makers-finder-skill, displays the final ranked tables, and upserts confirmed contacts under the channel's row in the Google Sheet configured in google-sheet-url.txt via OAuth.
+description: End-to-end decision-maker research orchestrator. Takes one or more YouTube channel URLs (looking up the channel's Website from the Google Sheet first) or company URLs, runs Google LinkedIn searches in the user's real Chrome browser in the background (auto-focusing Chrome only if Google CAPTCHA appears), evaluates and ranks profiles using decision-makers-finder-skill, displays the final ranked tables (including Relevant contacts on-screen), and upserts only confirmed Decision Maker contacts under the channel's row in the Google Sheet configured in google-sheet-url.txt via OAuth.
 ---
 
 # Decision Makers Orchestrator
@@ -76,7 +76,7 @@ Load and strictly follow `decision-makers-finder-skill` (`.agents/skills/decisio
 
 1. **Provided data first:** Classify all collected rows using `heading`, `title`, and `description`. Confirm Tier 1–8 target-company matches and reject/omit explicit other-company profiles. Stop immediately once **3 to 4** Tier 1–8 matches are confirmed.
 2. **Search verification for remaining uncertain supplied profiles:** Only if fewer than 3 confirmed matches exist, verify remaining unknown supplied profiles individually using their LinkedIn URL and person name (from `heading`/snippet or parsed from the LinkedIn URL slug). Stop immediately once 3 to 4 Tier 1–8 matches are confirmed.
-3. **Dynamic company website & sitemap exploration + real Google person lookup:** Only if still fewer than 3 confirmed matches exist after Steps 1 and 2, dynamically explore the official company website and sitemap (no hardcoded paths) to locate team/leadership pages and extract names, designations, and LinkedIn profile URLs. For any relevant website-discovered person whose LinkedIn URL is not linked on the website, run a follow-up real Chrome Google search using `node orchestrator/run-search.mjs --domain <domain> --raw-queries --query '"<Person Name>" <Title> linkedin'` (using the same `--window-state`), evaluate the returned LinkedIn results against the target company, and shortlist verified matches in **Confirmed ranked matches** so Step 3 saves them to the Google Sheet.
+3. **Dynamic company website & sitemap exploration + real Google person lookup:** Only if still fewer than 3 confirmed matches exist after Steps 1 and 2, dynamically explore the official company website and sitemap (no hardcoded paths) to locate team/leadership pages and extract names, designations, and LinkedIn profile URLs. For any relevant website-discovered person whose LinkedIn URL is not linked on the website, run a follow-up real Chrome Google search using `node orchestrator/run-search.mjs --domain <domain> --raw-queries --query '"<Person Name>" <Title> linkedin'` (using the same `--window-state`), evaluate the returned LinkedIn results against the target company, and shortlist verified matches in **Confirmed ranked matches** (Step 3 will upload only `Decision Maker` contacts to Google Sheets, while `Relevant` contacts are displayed on-screen only).
 4. Omit all rejected/unrelated profiles. Always use concise, natural 1–2 word single titles (e.g., `Podcast Host`, `Owner`, `Producer`, `Marketing Director` — never combined/slashed titles) and never put a company website URL in `linkedinUrl` (use a verified `linkedin.com/in/...` URL or `Not found`). Keep **Confirmed ranked matches** sorted strictly by Tiers 1–8 (followed by any verified secondary relevant contacts when fewer than 3 Tier 1–8 matches exist), and place remaining unresolved profiles in **Unconfirmed profiles** using the exact same table columns.
 
 ## Step 3: Update Google Sheet (`google-sheets-sync-skill`)
@@ -116,13 +116,13 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    }
    ```
    - Include `channelUrl` whenever a YouTube channel URL is provided so the sync script locates the channel's existing row(s) in `YouTube Channel Link` (otherwise it falls back to matching `Website`).
-   - By default, only `confirmed` contacts are synced to the sheet.
-2. Sync the confirmed contacts to the Google Sheet configured in `google-sheet-url.txt`:
+   - By default, **only `confirmed` contacts with `relevancy: "Decision Maker"` are uploaded to the Google Sheet**. Contacts with `relevancy: "Relevant"` (and `unconfirmed` profiles) are **not** synced to the sheet—display them only in the final output tables so the user can add them manually if desired.
+2. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
    ```powershell
    node orchestrator/google-sheets.mjs sync --input orchestrator/runs/<domain>-evaluated.json
    ```
-   - Finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
-   - Populates `First Name`, `Last Name`, `Relevancy` (`Decision Maker` or `Relevant`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (leaving all other columns blank for now).
+   - Automatically filters to `Decision Maker` contacts only (skipping `Relevant` contacts), finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched `Decision Maker` contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
+   - Populates `First Name`, `Last Name`, `Relevancy` (`Decision Maker`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (leaving all other columns blank for now).
 
 ## Step 4: Present final output to the user
 
@@ -130,7 +130,7 @@ Return:
 1. The exact **Confirmed ranked matches** markdown table (and **Unconfirmed profiles** table when applicable) required by `decision-makers-finder-skill`.
 2. A concise **Google Sheet sync summary**:
    - Spreadsheet title and tab name
-   - Rows added and duplicates skipped
+   - Decision Maker rows added/updated, duplicates skipped, and `Relevant` contacts omitted from the sheet (shown on-screen only)
    - Clickable Google Sheet URL (or exact setup action needed if Sheets OAuth / `google-sheet-url.txt` was not configured yet).
 
 ## Batch runs (multiple company URLs)
