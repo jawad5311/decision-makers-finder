@@ -183,7 +183,16 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
 
   const rows = normalizeEvaluatedRows(payload, { dateStr: '2026-12-08' });
   assert.equal(rows.length, 2);
-  assert.equal(dedupKeyForRow(rows[0]), 'harringtonstarr.com||https://www.linkedin.com/in/christianmarais');
+  assert.equal(rows[0].length, DEFAULT_HEADERS.length);
+  assert.equal(rows[0][0], 'Chris');
+  assert.equal(rows[0][1], 'Marais');
+  assert.equal(rows[0][6], 'Decision Maker');
+  assert.equal(rows[0][7], 'Head of Marketing & Communications');
+  assert.equal(rows[0][8], 'Harrington Starr');
+  assert.equal(rows[0][14], 'harringtonstarr.com');
+  assert.equal(rows[0][16], 'https://www.linkedin.com/in/christianmarais/');
+  assert.equal(rows[0][29], '2026-12-08');
+  assert.equal(dedupKeyForRow(rows[0]), 'harringtonstarr.com||linkedin.com/in/christianmarais');
 
   const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=555';
   const res1 = await appendEvaluatedRows({

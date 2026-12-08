@@ -42,9 +42,9 @@ Optional flags:
 
 ## Columns written to Google Sheets
 
-If row 1 of the target tab is empty, these headers are written automatically:
+Rows are mapped dynamically by Row 1 header names (if row 1 of the target tab is empty, these headers are written automatically):
 
-`Date | Company | Domain | Section | Rank | Tier | Person | LinkedIn URL | Relevant Title | Verification | Link Analysis`
+`First Name | Last Name | eMail | Additional eMails | eMail Source | Phone | Relevancy | Title / Role | Business Name | YouTube Channel Link | Channel Category | Lead Source | Subscribers | Niche | Website | Country | LinkedIn | LinkedIn Activity | Lead Type | Upwork Job Desc | Good Points | Issues | Facebook Link | Instagram Link | Tiktok Link | Other Links | Lead Submitted By | Tags | GHL Contact ID | Analysis Date | Comments`
 
 ## One-time Google Cloud Console setup (if `oauth/client_secret.json` is missing)
 

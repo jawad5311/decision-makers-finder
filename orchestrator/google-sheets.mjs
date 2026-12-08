@@ -16,17 +16,37 @@ export const DEFAULT_TOKEN_FILE = path.join(ROOT_DIR, 'oauth', 'token.json');
 
 export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 export const DEFAULT_HEADERS = [
-  'Date',
-  'Company',
-  'Domain',
-  'Section',
-  'Rank',
-  'Tier',
-  'Person',
-  'LinkedIn URL',
-  'Relevant Title',
-  'Verification',
-  'Link Analysis'
+  'First Name',
+  'Last Name',
+  'eMail',
+  'Additional eMails',
+  'eMail Source',
+  'Phone',
+  'Relevancy',
+  'Title / Role',
+  'Business Name',
+  'YouTube Channel Link',
+  'Channel Category',
+  'Lead Source',
+  'Subscribers',
+  'Niche',
+  'Website',
+  'Country',
+  'LinkedIn',
+  'LinkedIn Activity',
+  'Lead Type',
+  'Upwork Job Desc',
+  'Good Points',
+  'Issues',
+  'Facebook Link',
+  'Instagram Link',
+  'Tiktok Link',
+  'Other Links',
+  'Lead Submitted By',
+  'Tags',
+  'GHL Contact ID',
+  'Analysis Date',
+  'Comments'
 ];
 
 export function parseGoogleSheetUrl(rawText) {
@@ -345,34 +365,97 @@ export async function resolveTargetSheet(accessToken, spreadsheetId, { gid = nul
   };
 }
 
-export function normalizeEvaluatedRows(payload, { dateStr = new Date().toISOString().slice(0, 10) } = {}) {
+function splitPersonName(fullName) {
+  const cleaned = String(fullName || '').trim();
+  if (!cleaned || cleaned === 'Name unavailable') {
+    return { firstName: cleaned || 'Name unavailable', lastName: '' };
+  }
+  const parts = cleaned.split(/\s+/);
+  return {
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' ')
+  };
+}
+
+function normalizeDomainForDedup(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .split(/[/?#]/)[0];
+}
+
+function normalizeLinkedInForDedup(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^(?:[a-z]{2,3}\.)?linkedin\.com/, 'linkedin.com')
+    .replace(/\/+$/, '');
+}
+
+export function normalizeEvaluatedRows(payload, { dateStr = new Date().toISOString().slice(0, 10), headers = DEFAULT_HEADERS } = {}) {
   const company = String(payload?.company || payload?.targetCompany || payload?.domain || '').trim();
-  const domain = String(payload?.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+  const domain = normalizeDomainForDedup(payload?.domain || '');
 
   const buildRow = (item, defaultSection) => {
-    const rowCompany = String(item.company || company || domain).trim();
-    const rowDomain = String(item.domain || domain).trim();
+    const rowCompany = String(item.businessName || item.company || company || domain).trim();
+    const rowWebsite = String(item.website || item.domain || domain).trim();
     const section = String(item.section || defaultSection || 'Confirmed').trim();
     const rank = item.rank != null && item.rank !== '' ? String(item.rank) : '—';
     const tier = item.tier != null && item.tier !== '' ? String(item.tier) : '—';
     const person = String(item.person || item.name || 'Name unavailable').trim();
+    const splitName = splitPersonName(person);
+    const firstName = item.firstName != null ? String(item.firstName).trim() : splitName.firstName;
+    const lastName = item.lastName != null ? String(item.lastName).trim() : splitName.lastName;
     const linkedinUrl = String(item.linkedinUrl || item.linkedInUrl || item.profileUrl || item.url || '').trim();
-    const title = String(item.relevantTitle || item.title || 'Title unavailable').trim();
+    const title = String(item.relevantTitle || item.title || item.role || 'Title unavailable').trim();
     const verification = String(item.verification || (section === 'Confirmed' ? 'Confirmed from supplied data' : 'Unconfirmed')).trim();
     const linkAnalysis = String(item.linkAnalysis || item.evidence || '').trim();
-    return [
-      String(item.date || dateStr),
-      rowCompany,
-      rowDomain,
+    const defaultComments = [
       section,
-      rank,
-      tier,
-      person,
-      linkedinUrl,
-      title,
+      rank !== '—' ? `Rank ${rank}` : '',
+      tier !== '—' ? `Tier ${tier}` : '',
       verification,
       linkAnalysis
-    ];
+    ].filter(Boolean).join(' | ');
+
+    const byHeader = {
+      'first name': firstName,
+      'last name': lastName,
+      'email': String(item.email || '').trim(),
+      'additional emails': String(item.additionalEmails || '').trim(),
+      'email source': String(item.emailSource || '').trim(),
+      'phone': String(item.phone || '').trim(),
+      'relevancy': String(item.relevancy || (section === 'Confirmed' ? 'Decision Maker' : 'Unconfirmed')).trim(),
+      'title / role': title,
+      'business name': rowCompany,
+      'youtube channel link': String(item.youtubeChannelLink || item.youtube || '').trim(),
+      'channel category': String(item.channelCategory || '').trim(),
+      'lead source': String(item.leadSource || '').trim(),
+      'subscribers': item.subscribers != null ? String(item.subscribers).trim() : '',
+      'niche': String(item.niche || '').trim(),
+      'website': rowWebsite,
+      'country': String(item.country || '').trim(),
+      'linkedin': linkedinUrl,
+      'linkedin activity': String(item.linkedinActivity || '').trim(),
+      'lead type': String(item.leadType || '').trim(),
+      'upwork job desc': String(item.upworkJobDesc || '').trim(),
+      'good points': String(item.goodPoints || '').trim(),
+      'issues': String(item.issues || '').trim(),
+      'facebook link': String(item.facebookLink || '').trim(),
+      'instagram link': String(item.instagramLink || '').trim(),
+      'tiktok link': String(item.tiktokLink || '').trim(),
+      'other links': String(item.otherLinks || '').trim(),
+      'lead submitted by': String(item.leadSubmittedBy || '').trim(),
+      'tags': String(item.tags || '').trim(),
+      'ghl contact id': String(item.ghlContactId || '').trim(),
+      'analysis date': String(item.analysisDate || item.date || dateStr).trim(),
+      'comments': String(item.comments || defaultComments).trim()
+    };
+
+    return headers.map(h => byHeader[String(h || '').trim().toLowerCase()] ?? '');
   };
 
   const rows = [];
@@ -392,10 +475,25 @@ export function normalizeEvaluatedRows(payload, { dateStr = new Date().toISOStri
   return rows;
 }
 
-export function dedupKeyForRow(row) {
-  const companyKey = String(row[2] || row[1] || '').trim().toLowerCase();
-  const urlRaw = String(row[7] || '').trim().toLowerCase().replace(/\/+$/, '');
-  const personKey = String(row[6] || '').trim().toLowerCase();
+export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
+  const findCol = (name, fallbackIdx) => {
+    const idx = headers.findIndex(h => String(h || '').trim().toLowerCase() === name);
+    return idx !== -1 ? idx : fallbackIdx;
+  };
+  const websiteIdx = findCol('website', 14);
+  const businessIdx = findCol('business name', 8);
+  const linkedinIdx = findCol('linkedin', 16);
+  const firstIdx = findCol('first name', 0);
+  const lastIdx = findCol('last name', 1);
+
+  const companyKey =
+    normalizeDomainForDedup(row[websiteIdx]) ||
+    String(row[businessIdx] || '').trim().toLowerCase();
+  const urlRaw = normalizeLinkedInForDedup(row[linkedinIdx]);
+  const personKey = [row[firstIdx], row[lastIdx]]
+    .map(v => String(v || '').trim().toLowerCase())
+    .filter(Boolean)
+    .join(' ');
   const identity = urlRaw && urlRaw !== 'not found' && urlRaw !== '—' ? urlRaw : personKey;
   return `${companyKey}||${identity}`;
 }
@@ -417,7 +515,7 @@ export async function appendEvaluatedRows({
   const target = await resolveTargetSheet(accessToken, urlInfo.spreadsheetId, { gid: urlInfo.gid, sheetName }, fetchImpl);
   const escapedTab = escapeSheetName(target.sheetTitle);
 
-  const existingRange = encodeURIComponent(`${escapedTab}!A:K`);
+  const existingRange = encodeURIComponent(`${escapedTab}!A:AZ`);
   const existingData = await sheetsApiRequest(
     accessToken,
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${existingRange}`,
@@ -427,8 +525,9 @@ export async function appendEvaluatedRows({
   const existingValues = Array.isArray(existingData.values) ? existingData.values : [];
 
   const needsHeader = existingValues.length === 0 || existingValues[0].every(cell => !String(cell || '').trim());
+  const activeHeaders = needsHeader ? DEFAULT_HEADERS : existingValues[0];
   if (needsHeader) {
-    const headerRange = encodeURIComponent(`${escapedTab}!A1:K1`);
+    const headerRange = encodeURIComponent(`${escapedTab}!A1:AE1`);
     await sheetsApiRequest(
       accessToken,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${headerRange}?valueInputOption=USER_ENTERED`,
@@ -443,15 +542,15 @@ export async function appendEvaluatedRows({
   const existingKeys = new Set();
   const startRow = needsHeader ? 0 : 1;
   for (let i = startRow; i < existingValues.length; i += 1) {
-    existingKeys.add(dedupKeyForRow(existingValues[i]));
+    existingKeys.add(dedupKeyForRow(existingValues[i], activeHeaders));
   }
 
-  const candidateRows = normalizeEvaluatedRows(payload);
+  const candidateRows = normalizeEvaluatedRows(payload, { headers: activeHeaders });
   const rowsToAppend = [];
   let skippedDuplicates = 0;
 
   for (const row of candidateRows) {
-    const key = dedupKeyForRow(row);
+    const key = dedupKeyForRow(row, activeHeaders);
     if (!allowDuplicates && existingKeys.has(key)) {
       skippedDuplicates += 1;
       continue;
@@ -461,7 +560,7 @@ export async function appendEvaluatedRows({
   }
 
   if (rowsToAppend.length > 0) {
-    const appendRange = encodeURIComponent(`${escapedTab}!A:K`);
+    const appendRange = encodeURIComponent(`${escapedTab}!A:AZ`);
     await sheetsApiRequest(
       accessToken,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${appendRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
