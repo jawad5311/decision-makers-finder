@@ -351,9 +351,38 @@ function launchUrlInChrome(url, {
   return { launcher: 'xdg-open' };
 }
 
+export function extractChannelFolderName(channelUrlOrHandle, fallbackDomain = '') {
+  const raw = String(channelUrlOrHandle || '').trim();
+  const sanitize = (name) => String(name || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.+$/, '');
+
+  if (raw) {
+    const atMatch = raw.match(/@([a-z0-9._-]+)/i);
+    if (atMatch) {
+      return sanitize(`@${atMatch[1]}`);
+    }
+    const cleaned = raw
+      .replace(/^https?:\/\//i, '')
+      .replace(/^(?:www\.|m\.)?/, '')
+      .split(/[?#]/)[0]
+      .replace(/\/(?:videos|featured|about|streams|shorts|playlists|community|posts)\/?$/i, '')
+      .replace(/\/+$/, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    const tail = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+    if (tail) {
+      return sanitize(tail);
+    }
+  }
+  return sanitize(String(fallbackDomain || '').replace(/[^a-z0-9.-]/gi, '_')) || 'run';
+}
+
 export function parseCliArgs(argv) {
   const args = {
     domain: '',
+    channelUrl: '',
+    channelHandle: '',
     queries: [],
     extraQueries: [],
     rawQueries: false,
@@ -375,6 +404,10 @@ export function parseCliArgs(argv) {
     const next = () => argv[++i];
     if (arg === '--domain' || arg === '-d') {
       args.domain = next() || '';
+    } else if (arg === '--channel-url' || arg === '--youtube') {
+      args.channelUrl = String(next() || '').trim();
+    } else if (arg === '--channel-handle' || arg === '--handle') {
+      args.channelHandle = String(next() || '').trim();
     } else if (arg === '--query' || arg === '-q') {
       const val = next();
       if (val) args.queries.push(val);
@@ -577,12 +610,16 @@ export async function runOrchestratedSearch(options) {
           } else if (evt === 'error') {
             fail(new Error(body.error || 'Extension reported an error starting the search.'));
           } else if (evt === 'finished') {
-            fs.mkdirSync(RUNS_DIR, { recursive: true });
+            const channelFolderName = extractChannelFolderName(
+              options.channelHandle || options.channelUrl,
+              domain
+            );
+            const channelDir = path.join(RUNS_DIR, channelFolderName);
             const safeSlug = domain.replace(/[^a-z0-9.-]/gi, '_');
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
             const outJsonPath = options.out
               ? path.resolve(options.out)
-              : path.join(RUNS_DIR, `${safeSlug}-${stamp}-search.json`);
+              : path.join(channelDir, `${safeSlug}-${stamp}-search.json`);
             const outCsvPath = outJsonPath.replace(/\.json$/i, '') + '.csv';
             fs.mkdirSync(path.dirname(outJsonPath), { recursive: true });
 
@@ -591,6 +628,7 @@ export async function runOrchestratedSearch(options) {
               phase: body.phase,
               runId: body.runId,
               domain: body.domain || domain,
+              channelFolder: path.dirname(outJsonPath),
               queries: body.queries || [],
               queriesCompleted: body.queriesCompleted || 0,
               totalProfilesFound: body.totalProfilesFound || 0,

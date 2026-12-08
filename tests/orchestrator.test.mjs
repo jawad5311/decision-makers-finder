@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   DEFAULT_BRIDGE_PORT,
   normalizeDomain,
+  extractChannelFolderName,
   buildBridgeHtml,
   parseCliArgs,
   findChromeProfileWithExtension,
@@ -36,6 +37,7 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
 
   const args = parseCliArgs([
     '--domain', 'https://www.harringtonstarr.com',
+    '--channel-url', 'https://www.youtube.com/@HousingWire/videos',
     '--query', 'CMO',
     '--queries', 'Founder;;Head of Marketing',
     '--extra-query', 'podcast host',
@@ -49,6 +51,10 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
+  assert.equal(args.channelUrl, 'https://www.youtube.com/@HousingWire/videos');
+  assert.equal(extractChannelFolderName(args.channelUrl, 'housingwire.com'), '@HousingWire');
+  assert.equal(extractChannelFolderName('youtube.com/@keepingitrealpodcast4208', 'keepingitrealpod.com'), '@keepingitrealpodcast4208');
+  assert.equal(extractChannelFolderName('', 'example.com'), 'example.com');
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
   assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
   assert.equal(args.rawQueries, true);
