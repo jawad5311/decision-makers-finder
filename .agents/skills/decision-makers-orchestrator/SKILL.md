@@ -1,6 +1,6 @@
 ---
 name: decision-makers-orchestrator
-description: End-to-end decision-maker research orchestrator. Takes one or more company URLs, runs Google LinkedIn searches in the user's real Chrome browser in the background (auto-focusing Chrome only if Google CAPTCHA appears), evaluates and ranks profiles using decision-makers-finder-skill, displays the final ranked tables, and appends results to the Google Sheet configured in google-sheet-url.txt via OAuth.
+description: End-to-end decision-maker research orchestrator. Takes one or more YouTube channel URLs (looking up the channel's Website from the Google Sheet first) or company URLs, runs Google LinkedIn searches in the user's real Chrome browser in the background (auto-focusing Chrome only if Google CAPTCHA appears), evaluates and ranks profiles using decision-makers-finder-skill, displays the final ranked tables, and upserts confirmed contacts under the channel's row in the Google Sheet configured in google-sheet-url.txt via OAuth.
 ---
 
 # Decision Makers Orchestrator
@@ -16,17 +16,24 @@ Before running, the project workspace (`decision-makers-finder`) provides:
 - `google-sheet-url.txt` — contains the target Google Sheet URL (optional `#gid=<tab-id>` to select a tab).
 - `oauth/client_secret.json` and `oauth/token.json` — Google Desktop OAuth credentials and saved refresh token (both gitignored).
 
-## Step 0: Preflight check (Google Sheets & target normalization)
+## Step 0: Preflight check & Channel Lookup in Google Sheet
 
-1. Normalize each supplied company input to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
-2. Check Google Sheets readiness:
+1. Check Google Sheets readiness:
    ```powershell
    node orchestrator/google-sheets.mjs status
    ```
-3. Interpret the JSON status:
-   - If `ready` is `true`, proceed directly to Step 1.
-   - If `oauthClientConfigured` is `true` and `oauthAuthorized` is `false`, ask the user if they want to authorize now or run `node orchestrator/google-sheets.mjs auth` so they can sign in via Google OAuth in their browser.
-   - If `sheetUrlConfigured` is `false` or `oauthClientConfigured` is `false`, inform the user what is missing (`google-sheet-url.txt` and/or `oauth/client_secret.json`)—you may still run Steps 1–2 so the research output is delivered immediately, then sync to Google Sheets once configured.
+   - If `ready` is `true`, proceed.
+   - If `oauthClientConfigured` is `true` and `oauthAuthorized` is `false`, ask the user if they want to authorize now or run `node orchestrator/google-sheets.mjs auth`.
+   - If `sheetUrlConfigured` is `false` or `oauthClientConfigured` is `false`, inform the user what is missing.
+2. **If the user supplied a YouTube channel URL (or `@handle`):**
+   Look up the channel's first matching row in the Google Sheet to fetch its `Website` and `Business Name`:
+   ```powershell
+   node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
+   ```
+   - Use the returned `domain` (normalized from the `Website` column) and `businessName` for Steps 1–3, and preserve `channelUrl` for Step 3 sync.
+   - If `found` is `false` or `website` is empty, stop and tell the user so they can confirm the channel URL or provide the website directly.
+3. **If the user supplied a company website URL directly:**
+   Normalize it to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
 
 ## Step 1: Run background Google search in real Chrome
 

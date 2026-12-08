@@ -17,6 +17,7 @@ import {
   extractNameFromLinkedInUrl,
   resolveContactName,
   resolveRelevancy,
+  lookupChannelInSheet,
   parseGoogleSheetUrl,
   normalizeEvaluatedRows,
   dedupKeyForRow,
@@ -496,6 +497,109 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Last Name')], 'Ahumada');
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Website')], 'https://www.labcoatagents.com/');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('lookupChannelInSheet finds first channel row, returns website/domain and metadata, and handles missing channels', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-lookup-test-'));
+  const clientPath = path.join(tmpDir, 'client_secret.json');
+  const tokenPath = path.join(tmpDir, 'token.json');
+
+  fs.writeFileSync(clientPath, JSON.stringify({
+    installed: { client_id: 'cid', client_secret: 'csec' }
+  }));
+  fs.writeFileSync(tokenPath, JSON.stringify({
+    access_token: 'valid-token',
+    refresh_token: 'ref',
+    expiry_date: Date.now() + 3600000
+  }));
+
+  const makeRow = (overrides = {}) => {
+    const r = new Array(DEFAULT_HEADERS.length).fill('');
+    for (const [k, v] of Object.entries(overrides)) {
+      const idx = DEFAULT_HEADERS.indexOf(k);
+      if (idx !== -1) r[idx] = v;
+    }
+    return r;
+  };
+
+  const sheetValues = [
+    [...DEFAULT_HEADERS],
+    makeRow({
+      'First Name': 'HousingWire',
+      'Business Name': 'HousingWire',
+      'YouTube Channel Link': 'youtube.com/@HousingWire',
+      'Subscribers': '8970',
+      'Website': 'https://www.housingwire.com/',
+      'Country': 'United States',
+      'LinkedIn': 'linkedin.com/company/housingwire',
+      'Lead Type': 'Out-Bound'
+    }),
+    makeRow({
+      'First Name': 'Clayton',
+      'Last Name': 'Collins',
+      'Title / Role': 'CEO',
+      'Business Name': 'HousingWire',
+      'YouTube Channel Link': 'youtube.com/@HousingWire',
+      'Subscribers': '8970',
+      'Website': 'https://www.housingwire.com/',
+      'Country': 'United States',
+      'LinkedIn': 'linkedin.com/in/claytoncollins',
+      'Lead Type': 'Out-Bound'
+    })
+  ];
+
+  const mockFetch = async (url) => {
+    if (url.includes('?fields=properties.title')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          properties: { title: 'Clients Sheet' },
+          sheets: [{ properties: { sheetId: 0, title: 'Sheet1', index: 0 } }]
+        })
+      };
+    }
+    if (url.includes('/values/')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ values: sheetValues }) };
+    }
+    return { ok: false, status: 404, text: async () => 'not found' };
+  };
+
+  const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=0';
+  const found = await lookupChannelInSheet({
+    channelUrl: 'https://www.youtube.com/@HousingWire/videos',
+    sheetUrl,
+    clientSecretPath: clientPath,
+    tokenPath,
+    fetchImpl: mockFetch
+  });
+
+  assert.equal(found.ok, true);
+  assert.equal(found.found, true);
+  assert.equal(found.firstRowNumber, 2);
+  assert.deepEqual(found.matchedRowNumbers, [2, 3]);
+  assert.equal(found.businessName, 'HousingWire');
+  assert.equal(found.website, 'https://www.housingwire.com/');
+  assert.equal(found.domain, 'housingwire.com');
+  assert.equal(found.subscribers, '8970');
+  assert.equal(found.country, 'United States');
+  assert.equal(found.leadType, 'Out-Bound');
+  assert.equal(found.existingContacts.length, 2);
+  assert.equal(found.existingContacts[1].linkedinUrl, 'linkedin.com/in/claytoncollins');
+
+  const missing = await lookupChannelInSheet({
+    channelUrl: 'https://youtube.com/@DoesNotExist',
+    sheetUrl,
+    clientSecretPath: clientPath,
+    tokenPath,
+    fetchImpl: mockFetch
+  });
+  assert.equal(missing.ok, true);
+  assert.equal(missing.found, false);
+  assert.equal(missing.website, '');
+  assert.equal(missing.domain, '');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

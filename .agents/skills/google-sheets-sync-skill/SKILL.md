@@ -31,7 +31,13 @@ node orchestrator/google-sheets.mjs auth
 - Opens the Google consent screen in the user's browser for scope `https://www.googleapis.com/auth/spreadsheets`.
 - Saves `access_token` and `refresh_token` to `oauth/token.json`.
 
-### 3. Sync evaluated contacts into the Google Sheet
+### 3. Look up a channel row and fetch its Website
+```powershell
+node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
+```
+Finds the first matching row in `YouTube Channel Link` (normalizing `https://www.youtube.com/@Handle/`, `m.youtube.com`, `/videos`, `@Handle`) and returns `found`, `firstRowNumber`, `matchedRowNumbers`, `businessName`, `website`, `domain`, `subscribers`, `country`, `leadType`, and `existingContacts`.
+
+### 4. Sync evaluated contacts into the Google Sheet
 ```powershell
 node orchestrator/google-sheets.mjs sync --input <path-to-evaluated.json> [--channel-url <youtube-channel-url>]
 ```

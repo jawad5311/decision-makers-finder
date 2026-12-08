@@ -909,6 +909,131 @@ export async function appendEvaluatedRows({
 
 export const syncChannelContacts = appendEvaluatedRows;
 
+export async function lookupChannelInSheet({
+  channelUrl = '',
+  sheetUrl = '',
+  sheetUrlFile = DEFAULT_SHEET_URL_FILE,
+  sheetName = '',
+  clientSecretPath = DEFAULT_CLIENT_SECRET_FILE,
+  tokenPath = DEFAULT_TOKEN_FILE,
+  fetchImpl = fetch
+} = {}) {
+  const targetChannelKey = normalizeChannelUrl(channelUrl);
+  if (!targetChannelKey) {
+    throw new Error('Missing --channel-url <youtube-channel-url>');
+  }
+
+  const urlInfo = sheetUrl ? parseGoogleSheetUrl(sheetUrl) : readGoogleSheetUrlFile(sheetUrlFile);
+  if (!urlInfo.ok) throw new Error(urlInfo.error);
+
+  const accessToken = await getValidAccessToken({ clientSecretPath, tokenPath, fetchImpl });
+  const target = await resolveTargetSheet(accessToken, urlInfo.spreadsheetId, { gid: urlInfo.gid, sheetName }, fetchImpl);
+  const escapedTab = escapeSheetName(target.sheetTitle);
+
+  const existingRange = encodeURIComponent(`${escapedTab}!A:AZ`);
+  const existingData = await sheetsApiRequest(
+    accessToken,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${existingRange}`,
+    { method: 'GET' },
+    fetchImpl
+  );
+  const existingValues = Array.isArray(existingData.values) ? existingData.values : [];
+
+  const notFoundResult = {
+    ok: true,
+    found: false,
+    spreadsheetId: urlInfo.spreadsheetId,
+    spreadsheetTitle: target.spreadsheetTitle,
+    sheetTitle: target.sheetTitle,
+    sheetUrl: urlInfo.url,
+    queryChannelUrl: channelUrl,
+    normalizedChannelUrl: targetChannelKey,
+    firstRowNumber: null,
+    matchedRowNumbers: [],
+    businessName: '',
+    youtubeChannelLink: '',
+    website: '',
+    domain: '',
+    subscribers: '',
+    country: '',
+    leadType: '',
+    existingContacts: []
+  };
+
+  if (existingValues.length <= 1) {
+    return notFoundResult;
+  }
+
+  const headers = existingValues[0];
+  const findCol = (name, fallbackIdx) => {
+    const idx = headers.findIndex(h => String(h || '').trim().toLowerCase() === name);
+    return idx !== -1 ? idx : fallbackIdx;
+  };
+  const firstNameCol = findCol('first name', 0);
+  const lastNameCol = findCol('last name', 1);
+  const titleCol = findCol('title / role', 7);
+  const businessNameCol = findCol('business name', 8);
+  const youtubeCol = findCol('youtube channel link', 9);
+  const subscribersCol = findCol('subscribers', 12);
+  const websiteCol = findCol('website', 14);
+  const countryCol = findCol('country', 15);
+  const linkedinCol = findCol('linkedin', 16);
+  const leadTypeCol = findCol('lead type', 18);
+
+  const matchedRowIndices = [];
+  for (let i = 1; i < existingValues.length; i += 1) {
+    if (normalizeChannelUrl(existingValues[i]?.[youtubeCol]) === targetChannelKey) {
+      matchedRowIndices.push(i);
+    }
+  }
+
+  if (matchedRowIndices.length === 0) {
+    return notFoundResult;
+  }
+
+  const mainRow = existingValues[matchedRowIndices[0]] || [];
+  let website = String(mainRow[websiteCol] || '').trim();
+  if (!website) {
+    for (const idx of matchedRowIndices.slice(1)) {
+      const candidate = String(existingValues[idx]?.[websiteCol] || '').trim();
+      if (candidate) {
+        website = candidate;
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    found: true,
+    spreadsheetId: urlInfo.spreadsheetId,
+    spreadsheetTitle: target.spreadsheetTitle,
+    sheetTitle: target.sheetTitle,
+    sheetUrl: urlInfo.url,
+    queryChannelUrl: channelUrl,
+    normalizedChannelUrl: targetChannelKey,
+    firstRowNumber: matchedRowIndices[0] + 1,
+    matchedRowNumbers: matchedRowIndices.map(i => i + 1),
+    businessName: String(mainRow[businessNameCol] || '').trim(),
+    youtubeChannelLink: String(mainRow[youtubeCol] || '').trim(),
+    website,
+    domain: normalizeDomainForDedup(website),
+    subscribers: String(mainRow[subscribersCol] ?? '').trim(),
+    country: String(mainRow[countryCol] || '').trim(),
+    leadType: String(mainRow[leadTypeCol] || '').trim(),
+    existingContacts: matchedRowIndices.map(idx => {
+      const r = existingValues[idx] || [];
+      return {
+        rowNumber: idx + 1,
+        firstName: String(r[firstNameCol] || '').trim(),
+        lastName: String(r[lastNameCol] || '').trim(),
+        title: String(r[titleCol] || '').trim(),
+        linkedinUrl: String(r[linkedinCol] || '').trim()
+      };
+    })
+  };
+}
+
 export async function checkStatus({
   sheetUrl = '',
   sheetUrlFile = DEFAULT_SHEET_URL_FILE,
@@ -978,6 +1103,7 @@ function parseCliArgs(argv) {
     else if (arg === '--allow-duplicates') opts.allowDuplicates = true;
     else if (arg === '--client-secret') opts.clientSecretPath = path.resolve(next() || DEFAULT_CLIENT_SECRET_FILE);
     else if (arg === '--token') opts.tokenPath = path.resolve(next() || DEFAULT_TOKEN_FILE);
+    else if (command === 'lookup' && !arg.startsWith('-') && !opts.channelUrl) opts.channelUrl = arg;
   }
   return { command, opts };
 }
@@ -998,6 +1124,11 @@ async function main() {
     if (!res.ready) process.exitCode = 1;
     return;
   }
+  if (command === 'lookup') {
+    const res = await lookupChannelInSheet(opts);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
   if (command === 'append' || command === 'sync') {
     if (!opts.input) {
       throw new Error('Missing --input <evaluated-json-file>');
@@ -1008,7 +1139,7 @@ async function main() {
     console.log(JSON.stringify(res, null, 2));
     return;
   }
-  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|sync|append> [--input <file.json>] [--channel-url <url>] [--include-unconfirmed] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
+  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|lookup|sync|append> [--channel-url <url>] [--input <file.json>] [--include-unconfirmed] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
   process.exit(1);
 }
 
