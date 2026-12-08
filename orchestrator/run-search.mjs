@@ -11,6 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RUNS_DIR = path.join(__dirname, 'runs');
+export const DEFAULT_CHROME_PROFILE_EMAIL_FILE = path.join(ROOT_DIR, 'chrome-profile-email.txt');
 
 export function normalizeDomain(rawInput) {
   const trimmed = String(rawInput || '').trim();
@@ -86,30 +87,27 @@ function normalizePathForCompare(rawPath) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-export function findChromeProfileWithExtension(overrideProfile = '', { userDataDir = '', extensionDir = ROOT_DIR } = {}) {
-  const explicit = String(overrideProfile || process.env.DMF_CHROME_PROFILE || '').trim();
+function getChromeUserDataDir(overrideDir = '') {
+  const explicit = String(overrideDir || '').trim();
   if (explicit) return explicit;
-
-  let resolvedUserDataDir = String(userDataDir || '').trim();
-  if (!resolvedUserDataDir) {
-    if (process.platform === 'win32') {
-      resolvedUserDataDir = path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data');
-    } else if (process.platform === 'darwin') {
-      resolvedUserDataDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
-    } else {
-      resolvedUserDataDir = path.join(os.homedir(), '.config', 'google-chrome');
-    }
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data');
   }
-  if (!resolvedUserDataDir || !fs.existsSync(resolvedUserDataDir)) return null;
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+  }
+  return path.join(os.homedir(), '.config', 'google-chrome');
+}
 
+function listChromeProfileDirs(resolvedUserDataDir) {
+  if (!resolvedUserDataDir || !fs.existsSync(resolvedUserDataDir)) return [];
   let entries;
   try {
     entries = fs.readdirSync(resolvedUserDataDir, { withFileTypes: true });
   } catch {
-    return null;
+    return [];
   }
-
-  const profileDirs = entries
+  return entries
     .filter(e => e.isDirectory() && /^(Default|Profile \d+)$/.test(e.name))
     .map(e => e.name)
     .sort((a, b) => {
@@ -117,6 +115,112 @@ export function findChromeProfileWithExtension(overrideProfile = '', { userDataD
       if (b === 'Default') return 1;
       return a.localeCompare(b, undefined, { numeric: true });
     });
+}
+
+function profileHasExtension(profileName, { userDataDir = '', extensionDir = ROOT_DIR } = {}) {
+  const resolvedUserDataDir = getChromeUserDataDir(userDataDir);
+  if (!resolvedUserDataDir || !profileName) return false;
+  const targetExtPath = normalizePathForCompare(extensionDir);
+  for (const prefFile of ['Secure Preferences', 'Preferences']) {
+    const fullPrefPath = path.join(resolvedUserDataDir, profileName, prefFile);
+    if (!fs.existsSync(fullPrefPath)) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(fullPrefPath, 'utf8'));
+    } catch {
+      continue;
+    }
+    const settings = parsed?.extensions?.settings;
+    if (!settings || typeof settings !== 'object') continue;
+    for (const ext of Object.values(settings)) {
+      if (!ext || typeof ext !== 'object') continue;
+      if (ext.path && normalizePathForCompare(ext.path) === targetExtPath) return true;
+      if (ext.manifest?.name === 'Decision Makers Finder') return true;
+    }
+  }
+  return false;
+}
+
+export function readChromeProfileEmailFile(filePath = DEFAULT_CHROME_PROFILE_EMAIL_FILE) {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) return '';
+  const raw = fs.readFileSync(resolved, 'utf8');
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    return line;
+  }
+  return '';
+}
+
+function listChromeProfileEmails(resolvedUserDataDir) {
+  const emails = [];
+  const localStatePath = path.join(resolvedUserDataDir, 'Local State');
+  if (fs.existsSync(localStatePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
+      const infoCache = parsed?.profile?.info_cache;
+      if (infoCache && typeof infoCache === 'object') {
+        for (const info of Object.values(infoCache)) {
+          const email = String(info?.user_name || '').trim();
+          if (email) emails.push(email);
+        }
+      }
+    } catch {
+      // ignore malformed Local State
+    }
+  }
+  return emails;
+}
+
+export function findChromeProfileByEmail(email, { userDataDir = '' } = {}) {
+  const target = String(email || '').trim().toLowerCase();
+  if (!target) return null;
+  const resolvedUserDataDir = getChromeUserDataDir(userDataDir);
+  if (!resolvedUserDataDir || !fs.existsSync(resolvedUserDataDir)) return null;
+
+  const localStatePath = path.join(resolvedUserDataDir, 'Local State');
+  if (fs.existsSync(localStatePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
+      const infoCache = parsed?.profile?.info_cache;
+      if (infoCache && typeof infoCache === 'object') {
+        for (const [dirName, info] of Object.entries(infoCache)) {
+          const candidate = String(info?.user_name || '').trim().toLowerCase();
+          if (candidate && candidate === target) {
+            return dirName;
+          }
+        }
+      }
+    } catch {
+      // fall back to scanning Preferences
+    }
+  }
+
+  for (const profileName of listChromeProfileDirs(resolvedUserDataDir)) {
+    const prefPath = path.join(resolvedUserDataDir, profileName, 'Preferences');
+    if (!fs.existsSync(prefPath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(prefPath, 'utf8'));
+      const accounts = Array.isArray(parsed?.account_info) ? parsed.account_info : [];
+      if (accounts.some(acc => String(acc?.email || '').trim().toLowerCase() === target)) {
+        return profileName;
+      }
+    } catch {
+      // ignore malformed Preferences
+    }
+  }
+
+  return null;
+}
+
+export function findChromeProfileWithExtension(overrideProfile = '', { userDataDir = '', extensionDir = ROOT_DIR } = {}) {
+  const explicit = String(overrideProfile || process.env.DMF_CHROME_PROFILE || '').trim();
+  if (explicit) return explicit;
+
+  const resolvedUserDataDir = getChromeUserDataDir(userDataDir);
+  const profileDirs = listChromeProfileDirs(resolvedUserDataDir);
+  if (!profileDirs.length) return null;
 
   const targetExtPath = normalizePathForCompare(extensionDir);
   let nameFallbackProfile = null;
@@ -148,18 +252,83 @@ export function findChromeProfileWithExtension(overrideProfile = '', { userDataD
   return nameFallbackProfile;
 }
 
-function launchUrlInChrome(url, { chromeOverride = '', profileDirectory = '' } = {}) {
+export function resolveChromeProfile({
+  profileDirectory = '',
+  profileEmail = '',
+  profileEmailFile = DEFAULT_CHROME_PROFILE_EMAIL_FILE,
+  userDataDir = '',
+  extensionDir = ROOT_DIR
+} = {}) {
+  const explicitDir = String(profileDirectory || process.env.DMF_CHROME_PROFILE || '').trim();
+  if (explicitDir) {
+    return {
+      profileDirectory: explicitDir,
+      profileEmail: '',
+      source: 'explicit',
+      extensionDetected: profileHasExtension(explicitDir, { userDataDir, extensionDir })
+    };
+  }
+
+  const configuredEmail = String(
+    profileEmail || process.env.DMF_CHROME_PROFILE_EMAIL || readChromeProfileEmailFile(profileEmailFile)
+  ).trim();
+  if (configuredEmail) {
+    const matchedDir = findChromeProfileByEmail(configuredEmail, { userDataDir });
+    if (!matchedDir) {
+      const available = listChromeProfileEmails(getChromeUserDataDir(userDataDir));
+      const hint = available.length ? ` Available Chrome profile emails: ${available.join(', ')}` : '';
+      throw new Error(`No Chrome profile found matching email "${configuredEmail}".${hint}`);
+    }
+    return {
+      profileDirectory: matchedDir,
+      profileEmail: configuredEmail,
+      source: 'email',
+      extensionDetected: profileHasExtension(matchedDir, { userDataDir, extensionDir })
+    };
+  }
+
+  const detectedDir = findChromeProfileWithExtension('', { userDataDir, extensionDir });
+  if (detectedDir) {
+    return {
+      profileDirectory: detectedDir,
+      profileEmail: '',
+      source: 'extension',
+      extensionDetected: true
+    };
+  }
+
+  return {
+    profileDirectory: 'Default',
+    profileEmail: '',
+    source: 'default',
+    extensionDetected: false
+  };
+}
+
+function launchUrlInChrome(url, {
+  chromeOverride = '',
+  profileDirectory = '',
+  profileEmail = '',
+  profileEmailFile = DEFAULT_CHROME_PROFILE_EMAIL_FILE
+} = {}) {
   const chromeExe = findChromeExecutable(chromeOverride);
   if (chromeExe) {
-    const profileDir = findChromeProfileWithExtension(profileDirectory);
-    const launchArgs = profileDir ? [`--profile-directory=${profileDir}`, url] : [url];
+    const resolved = resolveChromeProfile({ profileDirectory, profileEmail, profileEmailFile });
+    if (resolved.source === 'email' && !resolved.extensionDetected) {
+      console.error(
+        `[DMF] Warning: Decision Makers Finder extension was not detected in Chrome profile "${resolved.profileDirectory}" (${resolved.profileEmail}). Make sure the unpacked extension is loaded in that profile.`
+      );
+    }
+    const launchArgs = resolved.profileDirectory
+      ? [`--profile-directory=${resolved.profileDirectory}`, url]
+      : [url];
     const child = spawn(chromeExe, launchArgs, {
       detached: true,
       stdio: 'ignore',
       windowsHide: false
     });
     child.unref();
-    return { launcher: chromeExe, profileDirectory: profileDir };
+    return { launcher: chromeExe, ...resolved };
   }
 
   if (process.platform === 'win32') {
@@ -193,6 +362,8 @@ export function parseCliArgs(argv) {
     out: '',
     chrome: '',
     profileDirectory: '',
+    profileEmail: '',
+    profileEmailFile: '',
     handshakeTimeoutMs: 25000,
     timeoutMs: 600000
   };
@@ -230,6 +401,10 @@ export function parseCliArgs(argv) {
       args.chrome = next() || '';
     } else if (arg === '--profile-directory' || arg === '--profile') {
       args.profileDirectory = String(next() || '').trim();
+    } else if (arg === '--profile-email') {
+      args.profileEmail = String(next() || '').trim();
+    } else if (arg === '--profile-email-file') {
+      args.profileEmailFile = String(next() || '').trim();
     } else if (arg === '--handshake-timeout-ms') {
       args.handshakeTimeoutMs = Math.max(5000, Number(next()) || 25000);
     } else if (arg === '--timeout-ms') {
@@ -389,9 +564,12 @@ export async function runOrchestratedSearch(options) {
       console.error(`[DMF] Local bridge listening on http://127.0.0.1:${address.port}`);
       const launched = launchUrlInChrome(bridgeUrl, {
         chromeOverride: options.chrome,
-        profileDirectory: options.profileDirectory
+        profileDirectory: options.profileDirectory,
+        profileEmail: options.profileEmail,
+        profileEmailFile: options.profileEmailFile || DEFAULT_CHROME_PROFILE_EMAIL_FILE
       });
-      const profileSuffix = launched.profileDirectory ? `, profile: ${launched.profileDirectory}` : '';
+      const emailPart = launched.profileEmail ? ` (${launched.profileEmail})` : '';
+      const profileSuffix = launched.profileDirectory ? `, profile: ${launched.profileDirectory}${emailPart}` : '';
       console.error(`[DMF] Triggered real Chrome session (${launched.launcher}${profileSuffix}) for ${domain}…`);
 
       handshakeTimer = setTimeout(() => {
@@ -413,7 +591,7 @@ export async function runOrchestratedSearch(options) {
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.domain) {
-    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--out <file.json>]');
+    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--profile-email <email>] [--out <file.json>]');
     process.exit(1);
   }
   const result = await runOrchestratedSearch(args);

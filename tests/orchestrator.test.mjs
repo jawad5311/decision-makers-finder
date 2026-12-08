@@ -8,7 +8,10 @@ import {
   normalizeDomain,
   buildBridgeHtml,
   parseCliArgs,
-  findChromeProfileWithExtension
+  findChromeProfileWithExtension,
+  readChromeProfileEmailFile,
+  findChromeProfileByEmail,
+  resolveChromeProfile
 } from '../orchestrator/run-search.mjs';
 
 import {
@@ -39,6 +42,7 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--linkedin', 'true',
     '--window-state', 'focused',
     '--profile-directory', 'Default',
+    '--profile-email', 'jawad@ytgrowthexpert.com',
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
@@ -47,6 +51,7 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
   assert.equal(args.linkedIn, true);
   assert.equal(args.windowState, 'focused');
   assert.equal(args.profileDirectory, 'Default');
+  assert.equal(args.profileEmail, 'jawad@ytgrowthexpert.com');
   assert.equal(args.openMonitor, true);
 
   const html = buildBridgeHtml({ jobId: 'j1', domain: 'a.com', note: '</script><img src=x>' });
@@ -71,6 +76,59 @@ test('findChromeProfileWithExtension locates the Chrome profile containing the u
 
   assert.equal(findChromeProfileWithExtension('', { userDataDir: tmpDir, extensionDir: extDir }), 'Default');
   assert.equal(findChromeProfileWithExtension('Profile 3', { userDataDir: tmpDir, extensionDir: extDir }), 'Profile 3');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('readChromeProfileEmailFile, findChromeProfileByEmail, and resolveChromeProfile support optional email config', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-email-profile-test-'));
+  const extDir = path.join(tmpDir, 'my-ext');
+  const emailFile = path.join(tmpDir, 'chrome-profile-email.txt');
+
+  fs.mkdirSync(path.join(tmpDir, 'Default'), { recursive: true });
+  fs.mkdirSync(path.join(tmpDir, 'Profile 3'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmpDir, 'Local State'),
+    JSON.stringify({
+      profile: {
+        info_cache: {
+          Default: { name: 'Jawad', user_name: 'muhammadjawad5311@gmail.com' },
+          'Profile 3': { name: 'ytgrowthexpert.com', user_name: 'jawad@ytgrowthexpert.com' }
+        }
+      }
+    })
+  );
+  fs.writeFileSync(
+    path.join(tmpDir, 'Default', 'Secure Preferences'),
+    JSON.stringify({ extensions: { settings: { abcdef: { path: extDir } } } })
+  );
+
+  // Missing file -> empty string
+  assert.equal(readChromeProfileEmailFile(emailFile), '');
+
+  // Comments-only file -> falls back to extension profile ('Default')
+  fs.writeFileSync(emailFile, '# comment\n// another\n\n');
+  assert.equal(readChromeProfileEmailFile(emailFile), '');
+  const fallback = resolveChromeProfile({ profileEmailFile: emailFile, userDataDir: tmpDir, extensionDir: extDir });
+  assert.equal(fallback.profileDirectory, 'Default');
+  assert.equal(fallback.source, 'extension');
+
+  // Email configured in file -> resolves case-insensitively to Profile 3
+  fs.writeFileSync(emailFile, '# target profile\nJAWAD@ytgrowthexpert.com\n');
+  assert.equal(readChromeProfileEmailFile(emailFile), 'JAWAD@ytgrowthexpert.com');
+  assert.equal(findChromeProfileByEmail('jawad@ytgrowthexpert.com', { userDataDir: tmpDir }), 'Profile 3');
+  assert.equal(findChromeProfileByEmail('missing@example.com', { userDataDir: tmpDir }), null);
+
+  const byEmail = resolveChromeProfile({ profileEmailFile: emailFile, userDataDir: tmpDir, extensionDir: extDir });
+  assert.equal(byEmail.profileDirectory, 'Profile 3');
+  assert.equal(byEmail.source, 'email');
+  assert.equal(byEmail.extensionDetected, false);
+
+  // Unknown configured email throws clear error
+  assert.throws(
+    () => resolveChromeProfile({ profileEmail: 'unknown@example.com', profileEmailFile: emailFile, userDataDir: tmpDir, extensionDir: extDir }),
+    /No Chrome profile found matching email/
+  );
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

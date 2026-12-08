@@ -14,6 +14,7 @@ Before running, the project workspace (`decision-makers-finder`) provides:
 - `orchestrator/run-search.mjs` — triggers the Chrome extension via a loopback bridge to run Google searches in a minimized real-Chrome window.
 - `orchestrator/google-sheets.mjs` — handles Google OAuth 2.0 authorization and Google Sheets API v4 appends.
 - `google-sheet-url.txt` — contains the target Google Sheet URL (optional `#gid=<tab-id>` to select a tab).
+- `chrome-profile-email.txt` — optional file containing the Google email of the Chrome profile to run searches in (if empty, auto-detects the Chrome profile where the extension is installed or falls back to `Default`).
 - `oauth/client_secret.json` and `oauth/token.json` — Google Desktop OAuth credentials and saved refresh token (both gitignored).
 
 ## Step 0: Preflight check & Channel Lookup in Google Sheet
@@ -49,7 +50,8 @@ Optional flags when requested by the user:
 - `--query "<query>"` (repeatable) or `--queries "<q1>;;<q2>"` or `--queries-file <path>` — override the extension's saved Settings queries.
 - `--linkedin true|false` — override the extension's LinkedIn query toggle.
 - `--window-state focused|normal|minimized` — `minimized` (default) runs silently in the background; `normal` keeps the search window visible but unfocused; `focused` keeps the Chrome search window visible and focused (useful during testing).
-- `--profile-directory <name>` — target a specific Chrome profile (normally auto-detected from the Chrome profile where the Decision Makers Finder extension is installed).
+- `--profile-directory <name>` — target a specific Chrome profile folder (normally auto-detected).
+- `--profile-email <email>` — target a Chrome profile by its signed-in email (overrides `chrome-profile-email.txt`).
 - `--open-monitor` — also open the extension Log Window.
 
 ### Podcast detection rule

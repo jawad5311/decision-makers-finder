@@ -1,0 +1,5 @@
+# Optional: Paste the Google email address of the Chrome profile you want to run the automation in.
+# Lines starting with # are ignored.
+# If left empty, the orchestrator automatically uses the Chrome profile where the Decision Makers Finder extension is installed (or Chrome's Default profile).
+# Example:
+# your.email@gmail.com
