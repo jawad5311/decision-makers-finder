@@ -31,18 +31,30 @@ node orchestrator/google-sheets.mjs auth
 - Opens the Google consent screen in the user's browser for scope `https://www.googleapis.com/auth/spreadsheets`.
 - Saves `access_token` and `refresh_token` to `oauth/token.json`.
 
-### 3. Append evaluated rows
+### 3. Sync evaluated contacts into the Google Sheet
 ```powershell
-node orchestrator/google-sheets.mjs append --input <path-to-evaluated.json>
+node orchestrator/google-sheets.mjs sync --input <path-to-evaluated.json> [--channel-url <youtube-channel-url>]
 ```
+(`append` is supported as an alias for `sync`.)
+
 Optional flags:
+- `--channel-url <url>` (or `channelUrl` in the JSON) — YouTube channel URL used to locate existing channel row(s) in `YouTube Channel Link` (falls back to matching `Website` if omitted).
+- `--include-unconfirmed` — include `unconfirmed` rows in addition to `confirmed` contacts (default: `confirmed` only).
 - `--sheet-url <url>` — override `google-sheet-url.txt` for a single run.
 - `--sheet-name "<tab>"` — target a specific tab by title instead of `gid` / first tab.
-- `--allow-duplicates` — disable default `(domain/company + LinkedIn URL)` deduplication.
+- `--allow-duplicates` — disable duplicate skipping when appending to an unmatched sheet.
 
-## Columns written to Google Sheets
+### Channel-row upsert behavior
+1. Finds all existing rows matching the channel's `YouTube Channel Link` (or `Website` fallback).
+2. For each confirmed contact, checks the `LinkedIn` column across those matching rows:
+   - **LinkedIn match found**: updates only the contact fields in place (`First Name`, `Last Name`, `Title / Role`, `LinkedIn`, plus `Business Name`/`Website` if blank) without overwriting existing emails, phones, subscribers, or tags.
+   - **No LinkedIn match**: inserts new rows directly underneath the channel's row block via `insertDimension` (`ROWS`) and writes the new contact data.
+3. If a contact's name is missing or `Name unavailable`, extracts `First Name` and `Last Name` from the LinkedIn `/in/<slug>` URL (stripping trailing numeric/hash IDs).
+4. Currently writes these 6 columns per contact: `First Name`, `Last Name`, `Title / Role`, `Business Name` (copied from main channel row), `Website` (copied from main channel row), and `LinkedIn`.
 
-Rows are mapped dynamically by Row 1 header names (if row 1 of the target tab is empty, these headers are written automatically):
+## Columns in the Google Sheet
+
+Rows are mapped dynamically by Row 1 header names (if row 1 of the target tab is empty, these 31 headers are written automatically):
 
 `First Name | Last Name | eMail | Additional eMails | eMail Source | Phone | Relevancy | Title / Role | Business Name | YouTube Channel Link | Channel Category | Lead Source | Subscribers | Niche | Website | Country | LinkedIn | LinkedIn Activity | Lead Type | Upwork Job Desc | Good Points | Issues | Facebook Link | Instagram Link | Tiktok Link | Other Links | Lead Submitted By | Tags | GHL Contact ID | Analysis Date | Comments`
 

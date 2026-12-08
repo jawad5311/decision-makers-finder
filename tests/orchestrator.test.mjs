@@ -12,6 +12,10 @@ import {
 
 import {
   DEFAULT_HEADERS,
+  columnIndexToLetter,
+  normalizeChannelUrl,
+  extractNameFromLinkedInUrl,
+  resolveContactName,
   parseGoogleSheetUrl,
   normalizeEvaluatedRows,
   dedupKeyForRow,
@@ -146,6 +150,9 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
       sheetValues = [...body.values];
       return { ok: true, status: 200, text: async () => JSON.stringify({ updatedRows: 1 }) };
     }
+    if (opts.method === 'POST' && url.includes('/values:batchUpdate')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ totalUpdatedCells: 1 }) };
+    }
     if (opts.method === 'POST' && url.includes(':append')) {
       const body = JSON.parse(opts.body);
       sheetValues.push(...body.values);
@@ -181,17 +188,17 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
     ]
   };
 
-  const rows = normalizeEvaluatedRows(payload, { dateStr: '2026-12-08' });
-  assert.equal(rows.length, 2);
+  const rows = normalizeEvaluatedRows(payload);
+  assert.equal(rows.length, 1);
   assert.equal(rows[0].length, DEFAULT_HEADERS.length);
   assert.equal(rows[0][0], 'Chris');
   assert.equal(rows[0][1], 'Marais');
-  assert.equal(rows[0][6], 'Decision Maker');
+  assert.equal(rows[0][6], '');
   assert.equal(rows[0][7], 'Head of Marketing & Communications');
   assert.equal(rows[0][8], 'Harrington Starr');
   assert.equal(rows[0][14], 'harringtonstarr.com');
   assert.equal(rows[0][16], 'https://www.linkedin.com/in/christianmarais/');
-  assert.equal(rows[0][29], '2026-12-08');
+  assert.equal(rows[0][29], '');
   assert.equal(dedupKeyForRow(rows[0]), 'harringtonstarr.com||linkedin.com/in/christianmarais');
 
   const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=555';
@@ -205,12 +212,14 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
 
   assert.equal(res1.ok, true);
   assert.equal(res1.sheetTitle, 'Decision Makers');
-  assert.equal(res1.addedCount, 2);
+  assert.equal(res1.channelRowMatched, false);
+  assert.equal(res1.updatedCount, 0);
+  assert.equal(res1.addedCount, 1);
   assert.equal(res1.skippedDuplicates, 0);
   assert.deepEqual(sheetValues[0], DEFAULT_HEADERS);
-  assert.equal(sheetValues.length, 3);
+  assert.equal(sheetValues.length, 2);
 
-  // Second run with same payload skips both as duplicates.
+  // Second run with same payload matches existing row by Website and updates in place without duplicating.
   const res2 = await appendEvaluatedRows({
     payload,
     sheetUrl,
@@ -219,8 +228,250 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
     fetchImpl: mockFetch
   });
   assert.equal(res2.addedCount, 0);
-  assert.equal(res2.skippedDuplicates, 2);
-  assert.equal(sheetValues.length, 3);
+  assert.equal(res2.updatedCount, 1);
+  assert.equal(sheetValues.length, 2);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('normalizeChannelUrl, extractNameFromLinkedInUrl, and resolveContactName parse URLs and fallback names', () => {
+  assert.equal(columnIndexToLetter(0), 'A');
+  assert.equal(columnIndexToLetter(25), 'Z');
+  assert.equal(columnIndexToLetter(26), 'AA');
+  assert.equal(columnIndexToLetter(30), 'AE');
+
+  assert.equal(normalizeChannelUrl('https://www.youtube.com/@HousingWire/'), 'youtube.com/@housingwire');
+  assert.equal(normalizeChannelUrl('http://m.youtube.com/@HousingWire/videos?sub_confirmation=1'), 'youtube.com/@housingwire');
+  assert.equal(normalizeChannelUrl('@HousingWire'), 'youtube.com/@housingwire');
+
+  assert.deepEqual(
+    extractNameFromLinkedInUrl('https://www.linkedin.com/in/inul-chowdhury-818a00157/'),
+    { firstName: 'Inul', lastName: 'Chowdhury' }
+  );
+  assert.deepEqual(
+    extractNameFromLinkedInUrl('linkedin.com/in/jane-doe-3b41a21b'),
+    { firstName: 'Jane', lastName: 'Doe' }
+  );
+  assert.deepEqual(
+    resolveContactName({ person: 'Name unavailable', linkedinUrl: 'https://www.linkedin.com/in/sarah-connor-12345/' }),
+    { firstName: 'Sarah', lastName: 'Connor' }
+  );
+  assert.deepEqual(
+    resolveContactName({ person: 'Clayton Collins', linkedinUrl: 'https://www.linkedin.com/in/claytoncollins/' }),
+    { firstName: 'Clayton', lastName: 'Collins' }
+  );
+});
+
+test('appendEvaluatedRows inserts under single channel row and updates/inserts cleanly on multi-row channels', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-channel-sync-test-'));
+  const clientPath = path.join(tmpDir, 'client_secret.json');
+  const tokenPath = path.join(tmpDir, 'token.json');
+
+  fs.writeFileSync(clientPath, JSON.stringify({
+    installed: { client_id: 'cid', client_secret: 'csec' }
+  }));
+  fs.writeFileSync(tokenPath, JSON.stringify({
+    access_token: 'valid-token',
+    refresh_token: 'ref',
+    expiry_date: Date.now() + 3600000
+  }));
+
+  const makeRow = (overrides = {}) => {
+    const r = new Array(DEFAULT_HEADERS.length).fill('');
+    for (const [k, v] of Object.entries(overrides)) {
+      const idx = DEFAULT_HEADERS.indexOf(k);
+      if (idx !== -1) r[idx] = v;
+    }
+    return r;
+  };
+
+  let sheetValues = [
+    [...DEFAULT_HEADERS],
+    makeRow({
+      'First Name': 'HousingWire',
+      'eMail': 'hwplusmember@housingwire.com',
+      'Relevancy': 'Relevant',
+      'Business Name': 'HousingWire',
+      'YouTube Channel Link': 'youtube.com/@HousingWire',
+      'Subscribers': '8970',
+      'Website': 'https://www.housingwire.com/',
+      'Country': 'United States',
+      'LinkedIn': 'linkedin.com/company/housingwire',
+      'Tags': 'business'
+    }),
+    makeRow({
+      'First Name': 'Clayton',
+      'Last Name': 'Collins',
+      'eMail': 'clayton@hwmedia.com',
+      'Relevancy': 'Decision Maker',
+      'Title / Role': 'CEO',
+      'Business Name': 'HousingWire',
+      'YouTube Channel Link': 'youtube.com/@HousingWire',
+      'Subscribers': '8970',
+      'Website': 'https://www.housingwire.com/',
+      'Country': 'United States',
+      'LinkedIn': 'linkedin.com/in/claytoncollins',
+      'Tags': 'individual'
+    }),
+    makeRow({
+      'First Name': 'Lab Coat Agents',
+      'Business Name': 'Lab Coat Agents',
+      'YouTube Channel Link': 'youtube.com/@LabCoatAgents',
+      'Website': 'https://www.labcoatagents.com/'
+    })
+  ];
+
+  const colLetterToIdx = (letters) => {
+    let idx = 0;
+    for (const ch of letters) idx = idx * 26 + (ch.charCodeAt(0) - 64);
+    return idx - 1;
+  };
+
+  const mockFetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url.includes('?fields=properties.title')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          properties: { title: 'Clients Sheet' },
+          sheets: [{ properties: { sheetId: 0, title: 'Sheet1', index: 0 } }]
+        })
+      };
+    }
+    if (method === 'GET' && url.includes('/values/')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ values: sheetValues }) };
+    }
+    if (method === 'POST' && url.includes('/values:batchUpdate')) {
+      const body = JSON.parse(opts.body);
+      for (const item of body.data) {
+        const m = item.range.match(/!([A-Z]+)(\d+)$/);
+        assert.ok(m, `Expected single-cell range, got ${item.range}`);
+        const colIdx = colLetterToIdx(m[1]);
+        const rowIdx = Number(m[2]) - 1;
+        while (sheetValues[rowIdx].length <= colIdx) sheetValues[rowIdx].push('');
+        sheetValues[rowIdx][colIdx] = item.values[0][0];
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ totalUpdatedCells: body.data.length }) };
+    }
+    if (method === 'POST' && url.includes(':batchUpdate')) {
+      const body = JSON.parse(opts.body);
+      for (const req of body.requests) {
+        if (req.insertDimension) {
+          const { startIndex, endIndex } = req.insertDimension.range;
+          const count = endIndex - startIndex;
+          const blanks = Array.from({ length: count }, () => new Array(DEFAULT_HEADERS.length).fill(''));
+          sheetValues.splice(startIndex, 0, ...blanks);
+        }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ replies: [{}] }) };
+    }
+    if (method === 'PUT' && url.includes('/values/')) {
+      const body = JSON.parse(opts.body);
+      const decodedUrl = decodeURIComponent(url);
+      const m = decodedUrl.match(/!A(\d+):[A-Z]+(\d+)/);
+      assert.ok(m, `Expected range PUT, got ${decodedUrl}`);
+      const startRowIdx = Number(m[1]) - 1;
+      for (let i = 0; i < body.values.length; i += 1) {
+        sheetValues[startRowIdx + i] = [...body.values[i]];
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ updatedRows: body.values.length }) };
+    }
+    return { ok: false, status: 404, text: async () => `unhandled ${method} ${url}` };
+  };
+
+  const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=0';
+
+  // Multi-row channel: Clayton Collins matches row 3 (index 2), Sarah Connor is new and inserted at row 4 (index 3) above Lab Coat Agents.
+  const payload = {
+    channelUrl: 'https://www.youtube.com/@HousingWire/',
+    company: 'HousingWire',
+    domain: 'housingwire.com',
+    confirmed: [
+      {
+        person: 'Clayton Collins',
+        linkedinUrl: 'https://www.linkedin.com/in/claytoncollins/',
+        relevantTitle: 'Chief Executive Officer'
+      },
+      {
+        person: 'Name unavailable',
+        linkedinUrl: 'https://www.linkedin.com/in/sarah-connor-9988a12/',
+        relevantTitle: 'VP of Marketing'
+      }
+    ]
+  };
+
+  const res1 = await appendEvaluatedRows({
+    payload,
+    sheetUrl,
+    clientSecretPath: clientPath,
+    tokenPath,
+    fetchImpl: mockFetch
+  });
+
+  assert.equal(res1.channelRowMatched, true);
+  assert.deepEqual(res1.matchedRowNumbers, [2, 3]);
+  assert.equal(res1.updatedCount, 1);
+  assert.equal(res1.addedCount, 1);
+  assert.equal(res1.insertedAtRow, 4);
+
+  // Row 3 (index 2) updated title/LinkedIn while preserving email, subscribers, YouTube link, and tags!
+  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Title / Role')], 'Chief Executive Officer');
+  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('eMail')], 'clayton@hwmedia.com');
+  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
+  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Tags')], 'individual');
+
+  // Row 4 (index 3) is the newly inserted contact with ONLY the 6 fields populated.
+  const insertedRow = sheetValues[3];
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('First Name')], 'Sarah');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Last Name')], 'Connor');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'VP of Marketing');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Business Name')], 'HousingWire');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Website')], 'https://www.housingwire.com/');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('LinkedIn')], 'https://www.linkedin.com/in/sarah-connor-9988a12/');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '');
+
+  // Row 5 (index 4) is Lab Coat Agents shifted down intact.
+  assert.equal(sheetValues[4][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
+
+  // Second run with the same payload matches BOTH Clayton and Sarah (via Website fallback) and inserts 0 duplicates!
+  const res2 = await appendEvaluatedRows({
+    payload,
+    sheetUrl,
+    clientSecretPath: clientPath,
+    tokenPath,
+    fetchImpl: mockFetch
+  });
+  assert.equal(res2.updatedCount, 2);
+  assert.equal(res2.addedCount, 0);
+  assert.equal(sheetValues.length, 5);
+
+  // Single-row channel (Lab Coat Agents at row 5 / index 4): inserts new contact directly underneath at row 6.
+  const res3 = await appendEvaluatedRows({
+    payload: {
+      channelUrl: 'https://youtube.com/@LabCoatAgents',
+      confirmed: [
+        {
+          person: 'Tristan Ahumada',
+          linkedinUrl: 'https://www.linkedin.com/in/tristanahumada/',
+          relevantTitle: 'CEO & Co-Founder'
+        }
+      ]
+    },
+    sheetUrl,
+    clientSecretPath: clientPath,
+    tokenPath,
+    fetchImpl: mockFetch
+  });
+  assert.equal(res3.channelRowMatched, true);
+  assert.deepEqual(res3.matchedRowNumbers, [5]);
+  assert.equal(res3.insertedAtRow, 6);
+  assert.equal(res3.addedCount, 1);
+  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('First Name')], 'Tristan');
+  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Last Name')], 'Ahumada');
+  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
+  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Website')], 'https://www.labcoatagents.com/');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

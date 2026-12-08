@@ -365,16 +365,91 @@ export async function resolveTargetSheet(accessToken, spreadsheetId, { gid = nul
   };
 }
 
+export function columnIndexToLetter(index) {
+  let n = Number(index) + 1;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters || 'A';
+}
+
+export function normalizeChannelUrl(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('@')) {
+    s = `youtube.com/${s}`;
+  }
+  s = s
+    .replace(/^https?:\/\//, '')
+    .replace(/^(?:www\.|m\.)?/, '')
+    .split(/[?#]/)[0]
+    .replace(/\/(?:videos|featured|about|streams|shorts|playlists|community|posts)\/?$/i, '')
+    .replace(/\/+$/, '');
+  return s;
+}
+
 function splitPersonName(fullName) {
   const cleaned = String(fullName || '').trim();
-  if (!cleaned || cleaned === 'Name unavailable') {
-    return { firstName: cleaned || 'Name unavailable', lastName: '' };
+  if (!cleaned || cleaned === 'Name unavailable' || cleaned === '—') {
+    return { firstName: '', lastName: '' };
   }
   const parts = cleaned.split(/\s+/);
   return {
     firstName: parts[0] || '',
     lastName: parts.slice(1).join(' ')
   };
+}
+
+export function extractNameFromLinkedInUrl(linkedinUrl) {
+  const raw = String(linkedinUrl || '').trim();
+  if (!raw) return { firstName: '', lastName: '' };
+  const match = raw.match(/\/in\/([^/?#]+)/i);
+  if (!match) return { firstName: '', lastName: '' };
+  let slug = match[1];
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {
+    // keep raw slug if malformed percent-encoding
+  }
+  const tokens = slug.split(/[-_]+/).map(t => t.trim()).filter(Boolean);
+  while (tokens.length > 1) {
+    const last = tokens[tokens.length - 1];
+    const isNumericOnly = /^\d+$/.test(last);
+    const isLinkedInHash = last.length >= 6 && /[a-z]/i.test(last) && /\d/.test(last);
+    if (isNumericOnly || isLinkedInHash) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+  const words = tokens
+    .filter(t => /[a-z]/i.test(t))
+    .map(t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+  return {
+    firstName: words[0] || '',
+    lastName: words.slice(1).join(' ')
+  };
+}
+
+export function resolveContactName(item) {
+  const explicitFirst = String(item?.firstName ?? '').trim();
+  const explicitLast = String(item?.lastName ?? '').trim();
+  const isValidExplicit = (v) => Boolean(v) && v !== 'Name unavailable' && v !== '—';
+  if (isValidExplicit(explicitFirst) || isValidExplicit(explicitLast)) {
+    return {
+      firstName: isValidExplicit(explicitFirst) ? explicitFirst : '',
+      lastName: isValidExplicit(explicitLast) ? explicitLast : ''
+    };
+  }
+  const person = String(item?.person || item?.name || '').trim();
+  if (person && person !== 'Name unavailable' && person !== '—') {
+    return splitPersonName(person);
+  }
+  const linkedinUrl = String(item?.linkedinUrl || item?.linkedInUrl || item?.profileUrl || item?.url || '').trim();
+  return extractNameFromLinkedInUrl(linkedinUrl);
 }
 
 function normalizeDomainForDedup(raw) {
@@ -395,84 +470,42 @@ function normalizeLinkedInForDedup(raw) {
     .replace(/\/+$/, '');
 }
 
-export function normalizeEvaluatedRows(payload, { dateStr = new Date().toISOString().slice(0, 10), headers = DEFAULT_HEADERS } = {}) {
-  const company = String(payload?.company || payload?.targetCompany || payload?.domain || '').trim();
-  const domain = normalizeDomainForDedup(payload?.domain || '');
+function extractContactsFromPayload(payload, { includeUnconfirmed = false } = {}) {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.confirmed)) {
+    return [
+      ...payload.confirmed,
+      ...(includeUnconfirmed && Array.isArray(payload?.unconfirmed) ? payload.unconfirmed : [])
+    ];
+  }
+  if (Array.isArray(payload?.rows)) return payload.rows;
+  return [];
+}
 
-  const buildRow = (item, defaultSection) => {
-    const rowCompany = String(item.businessName || item.company || company || domain).trim();
-    const rowWebsite = String(item.website || item.domain || domain).trim();
-    const section = String(item.section || defaultSection || 'Confirmed').trim();
-    const rank = item.rank != null && item.rank !== '' ? String(item.rank) : '—';
-    const tier = item.tier != null && item.tier !== '' ? String(item.tier) : '—';
-    const person = String(item.person || item.name || 'Name unavailable').trim();
-    const splitName = splitPersonName(person);
-    const firstName = item.firstName != null ? String(item.firstName).trim() : splitName.firstName;
-    const lastName = item.lastName != null ? String(item.lastName).trim() : splitName.lastName;
+export function normalizeEvaluatedRows(payload, { headers = DEFAULT_HEADERS, includeUnconfirmed = false, mainBusinessName = '', mainWebsite = '' } = {}) {
+  const company = String(mainBusinessName || payload?.businessName || payload?.company || payload?.targetCompany || '').trim();
+  const website = String(mainWebsite || payload?.website || payload?.domain || '').trim();
+  const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
+
+  return contacts.map(item => {
+    const { firstName, lastName } = resolveContactName(item);
+    const rawTitle = String(item.relevantTitle || item.title || item.role || '').trim();
+    const title = rawTitle && rawTitle !== 'Title unavailable' ? rawTitle : '';
     const linkedinUrl = String(item.linkedinUrl || item.linkedInUrl || item.profileUrl || item.url || '').trim();
-    const title = String(item.relevantTitle || item.title || item.role || 'Title unavailable').trim();
-    const verification = String(item.verification || (section === 'Confirmed' ? 'Confirmed from supplied data' : 'Unconfirmed')).trim();
-    const linkAnalysis = String(item.linkAnalysis || item.evidence || '').trim();
-    const defaultComments = [
-      section,
-      rank !== '—' ? `Rank ${rank}` : '',
-      tier !== '—' ? `Tier ${tier}` : '',
-      verification,
-      linkAnalysis
-    ].filter(Boolean).join(' | ');
+    const rowCompany = String(company || item.businessName || item.company || '').trim();
+    const rowWebsite = String(website || item.website || item.domain || '').trim();
 
     const byHeader = {
       'first name': firstName,
       'last name': lastName,
-      'email': String(item.email || '').trim(),
-      'additional emails': String(item.additionalEmails || '').trim(),
-      'email source': String(item.emailSource || '').trim(),
-      'phone': String(item.phone || '').trim(),
-      'relevancy': String(item.relevancy || (section === 'Confirmed' ? 'Decision Maker' : 'Unconfirmed')).trim(),
       'title / role': title,
       'business name': rowCompany,
-      'youtube channel link': String(item.youtubeChannelLink || item.youtube || '').trim(),
-      'channel category': String(item.channelCategory || '').trim(),
-      'lead source': String(item.leadSource || '').trim(),
-      'subscribers': item.subscribers != null ? String(item.subscribers).trim() : '',
-      'niche': String(item.niche || '').trim(),
       'website': rowWebsite,
-      'country': String(item.country || '').trim(),
-      'linkedin': linkedinUrl,
-      'linkedin activity': String(item.linkedinActivity || '').trim(),
-      'lead type': String(item.leadType || '').trim(),
-      'upwork job desc': String(item.upworkJobDesc || '').trim(),
-      'good points': String(item.goodPoints || '').trim(),
-      'issues': String(item.issues || '').trim(),
-      'facebook link': String(item.facebookLink || '').trim(),
-      'instagram link': String(item.instagramLink || '').trim(),
-      'tiktok link': String(item.tiktokLink || '').trim(),
-      'other links': String(item.otherLinks || '').trim(),
-      'lead submitted by': String(item.leadSubmittedBy || '').trim(),
-      'tags': String(item.tags || '').trim(),
-      'ghl contact id': String(item.ghlContactId || '').trim(),
-      'analysis date': String(item.analysisDate || item.date || dateStr).trim(),
-      'comments': String(item.comments || defaultComments).trim()
+      'linkedin': linkedinUrl
     };
 
     return headers.map(h => byHeader[String(h || '').trim().toLowerCase()] ?? '');
-  };
-
-  const rows = [];
-  if (Array.isArray(payload)) {
-    for (const item of payload) rows.push(buildRow(item, item?.section || 'Confirmed'));
-    return rows;
-  }
-  if (Array.isArray(payload?.confirmed)) {
-    for (const item of payload.confirmed) rows.push(buildRow(item, 'Confirmed'));
-  }
-  if (Array.isArray(payload?.unconfirmed)) {
-    for (const item of payload.unconfirmed) rows.push(buildRow(item, 'Unconfirmed'));
-  }
-  if (Array.isArray(payload?.rows)) {
-    for (const item of payload.rows) rows.push(buildRow(item, item?.section || 'Confirmed'));
-  }
-  return rows;
+  });
 }
 
 export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
@@ -500,6 +533,8 @@ export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
 
 export async function appendEvaluatedRows({
   payload,
+  channelUrl = '',
+  includeUnconfirmed = false,
   sheetUrl = '',
   sheetUrlFile = DEFAULT_SHEET_URL_FILE,
   sheetName = '',
@@ -527,7 +562,8 @@ export async function appendEvaluatedRows({
   const needsHeader = existingValues.length === 0 || existingValues[0].every(cell => !String(cell || '').trim());
   const activeHeaders = needsHeader ? DEFAULT_HEADERS : existingValues[0];
   if (needsHeader) {
-    const headerRange = encodeURIComponent(`${escapedTab}!A1:AE1`);
+    const lastHeaderCol = columnIndexToLetter(DEFAULT_HEADERS.length - 1);
+    const headerRange = encodeURIComponent(`${escapedTab}!A1:${lastHeaderCol}1`);
     await sheetsApiRequest(
       accessToken,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${headerRange}?valueInputOption=USER_ENTERED`,
@@ -539,37 +575,233 @@ export async function appendEvaluatedRows({
     );
   }
 
-  const existingKeys = new Set();
-  const startRow = needsHeader ? 0 : 1;
-  for (let i = startRow; i < existingValues.length; i += 1) {
-    existingKeys.add(dedupKeyForRow(existingValues[i], activeHeaders));
+  const findCol = (name, fallbackIdx) => {
+    const idx = activeHeaders.findIndex(h => String(h || '').trim().toLowerCase() === name);
+    return idx !== -1 ? idx : fallbackIdx;
+  };
+  const firstNameCol = findCol('first name', 0);
+  const lastNameCol = findCol('last name', 1);
+  const titleCol = findCol('title / role', 7);
+  const businessNameCol = findCol('business name', 8);
+  const youtubeCol = findCol('youtube channel link', 9);
+  const websiteCol = findCol('website', 14);
+  const linkedinCol = findCol('linkedin', 16);
+
+  const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
+  const targetChannelKey = normalizeChannelUrl(
+    channelUrl || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || ''
+  );
+  const targetDomainKey = normalizeDomainForDedup(payload?.website || payload?.domain || '');
+
+  let matchedRowIndices = [];
+  if (!needsHeader) {
+    if (targetChannelKey) {
+      const primaryMatches = [];
+      for (let i = 1; i < existingValues.length; i += 1) {
+        if (normalizeChannelUrl(existingValues[i]?.[youtubeCol]) === targetChannelKey) {
+          primaryMatches.push(i);
+        }
+      }
+      if (primaryMatches.length > 0) {
+        const matchedSet = new Set(primaryMatches);
+        const primaryMainRow = existingValues[primaryMatches[0]] || [];
+        const mainDomainKey = normalizeDomainForDedup(primaryMainRow[websiteCol]) || targetDomainKey;
+        if (mainDomainKey) {
+          for (let i = 1; i < existingValues.length; i += 1) {
+            if (matchedSet.has(i)) continue;
+            const rowYoutube = String(existingValues[i]?.[youtubeCol] || '').trim();
+            if (!rowYoutube && normalizeDomainForDedup(existingValues[i]?.[websiteCol]) === mainDomainKey) {
+              matchedSet.add(i);
+            }
+          }
+        }
+        matchedRowIndices = Array.from(matchedSet).sort((a, b) => a - b);
+      }
+    } else if (targetDomainKey) {
+      for (let i = 1; i < existingValues.length; i += 1) {
+        if (normalizeDomainForDedup(existingValues[i]?.[websiteCol]) === targetDomainKey) {
+          matchedRowIndices.push(i);
+        }
+      }
+    }
   }
 
-  const candidateRows = normalizeEvaluatedRows(payload, { headers: activeHeaders });
-  const rowsToAppend = [];
+  const mainRow = matchedRowIndices.length > 0 ? (existingValues[matchedRowIndices[0]] || []) : null;
+  const channelBusinessName = String(
+    mainRow?.[businessNameCol] || payload?.businessName || payload?.company || payload?.targetCompany || ''
+  ).trim();
+  const channelWebsite = String(
+    mainRow?.[websiteCol] || payload?.website || payload?.domain || ''
+  ).trim();
+
+  const existingKeys = new Set();
+  if (matchedRowIndices.length === 0) {
+    const startRow = needsHeader ? 0 : 1;
+    for (let i = startRow; i < existingValues.length; i += 1) {
+      existingKeys.add(dedupKeyForRow(existingValues[i], activeHeaders));
+    }
+  }
+
+  const updatedRowIndices = new Set();
+  const queuedInsertKeys = new Set();
+  const cellUpdates = [];
+  const rowsToInsert = [];
+  let updatedCount = 0;
   let skippedDuplicates = 0;
 
-  for (const row of candidateRows) {
-    const key = dedupKeyForRow(row, activeHeaders);
-    if (!allowDuplicates && existingKeys.has(key)) {
+  for (const contact of contacts) {
+    const { firstName, lastName } = resolveContactName(contact);
+    const rawTitle = String(contact.relevantTitle || contact.title || contact.role || '').trim();
+    const title = rawTitle && rawTitle !== 'Title unavailable' ? rawTitle : '';
+    const linkedinUrl = String(contact.linkedinUrl || contact.linkedInUrl || contact.profileUrl || contact.url || '').trim();
+    const linkedinKey = normalizeLinkedInForDedup(linkedinUrl);
+    const businessName = String(channelBusinessName || contact.businessName || contact.company || '').trim();
+    const website = String(channelWebsite || contact.website || contact.domain || '').trim();
+
+    let matchedRowIdx = -1;
+    if (matchedRowIndices.length > 0 && linkedinKey && linkedinKey !== 'not found' && linkedinKey !== '—') {
+      matchedRowIdx = matchedRowIndices.find(
+        rIdx => normalizeLinkedInForDedup(existingValues[rIdx]?.[linkedinCol]) === linkedinKey
+      ) ?? -1;
+    }
+
+    if (matchedRowIdx !== -1) {
+      if (updatedRowIndices.has(matchedRowIdx)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      updatedRowIndices.add(matchedRowIdx);
+      updatedCount += 1;
+
+      const existingRow = existingValues[matchedRowIdx] || [];
+      const rowNum = matchedRowIdx + 1;
+      const pushCell = (colIdx, val) => {
+        if (colIdx < 0) return;
+        cellUpdates.push({
+          range: `${escapedTab}!${columnIndexToLetter(colIdx)}${rowNum}`,
+          values: [[val]]
+        });
+      };
+
+      if (firstName) pushCell(firstNameCol, firstName);
+      if (lastName) pushCell(lastNameCol, lastName);
+      if (title) pushCell(titleCol, title);
+      if (linkedinUrl) pushCell(linkedinCol, linkedinUrl);
+      if (!String(existingRow[businessNameCol] || '').trim() && businessName) {
+        pushCell(businessNameCol, businessName);
+      }
+      if (!String(existingRow[websiteCol] || '').trim() && website) {
+        pushCell(websiteCol, website);
+      }
+      continue;
+    }
+
+    const batchKey = (linkedinKey && linkedinKey !== 'not found' && linkedinKey !== '—')
+      ? linkedinKey
+      : `${firstName} ${lastName}`.trim().toLowerCase();
+    if (!allowDuplicates && batchKey && queuedInsertKeys.has(batchKey)) {
       skippedDuplicates += 1;
       continue;
     }
-    existingKeys.add(key);
-    rowsToAppend.push(row);
+
+    const row = new Array(activeHeaders.length).fill('');
+    if (firstNameCol >= 0) row[firstNameCol] = firstName;
+    if (lastNameCol >= 0) row[lastNameCol] = lastName;
+    if (titleCol >= 0) row[titleCol] = title;
+    if (businessNameCol >= 0) row[businessNameCol] = businessName;
+    if (websiteCol >= 0) row[websiteCol] = website;
+    if (linkedinCol >= 0) row[linkedinCol] = linkedinUrl;
+
+    if (matchedRowIndices.length === 0 && !allowDuplicates) {
+      const globalKey = dedupKeyForRow(row, activeHeaders);
+      if (existingKeys.has(globalKey)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      existingKeys.add(globalKey);
+    }
+
+    if (batchKey) queuedInsertKeys.add(batchKey);
+    rowsToInsert.push(row);
   }
 
-  if (rowsToAppend.length > 0) {
-    const appendRange = encodeURIComponent(`${escapedTab}!A:AZ`);
+  // 1. Update matched rows FIRST while 1-based row numbers are unchanged.
+  if (cellUpdates.length > 0) {
     await sheetsApiRequest(
       accessToken,
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${appendRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values:batchUpdate`,
       {
         method: 'POST',
-        body: JSON.stringify({ values: rowsToAppend })
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: cellUpdates
+        })
       },
       fetchImpl
     );
+  }
+
+  // 2. Insert new rows underneath the matched channel block (or append at bottom if unmatched).
+  let insertedAtRow = null;
+  if (rowsToInsert.length > 0) {
+    if (matchedRowIndices.length > 0) {
+      const matchedSet = new Set(matchedRowIndices);
+      let endIdx = matchedRowIndices[0];
+      while (matchedSet.has(endIdx + 1)) {
+        endIdx += 1;
+      }
+      const insertStartIndex = endIdx + 1; // 0-based index directly below the channel block
+      insertedAtRow = insertStartIndex + 1; // 1-based sheet row number
+
+      await sheetsApiRequest(
+        accessToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}:batchUpdate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            requests: [
+              {
+                insertDimension: {
+                  range: {
+                    sheetId: target.sheetId,
+                    dimension: 'ROWS',
+                    startIndex: insertStartIndex,
+                    endIndex: insertStartIndex + rowsToInsert.length
+                  },
+                  inheritFromBefore: true
+                }
+              }
+            ]
+          })
+        },
+        fetchImpl
+      );
+
+      const lastColLetter = columnIndexToLetter(activeHeaders.length - 1);
+      const writeRange = encodeURIComponent(
+        `${escapedTab}!A${insertedAtRow}:${lastColLetter}${insertedAtRow + rowsToInsert.length - 1}`
+      );
+      await sheetsApiRequest(
+        accessToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${writeRange}?valueInputOption=USER_ENTERED`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ values: rowsToInsert })
+        },
+        fetchImpl
+      );
+    } else {
+      const appendRange = encodeURIComponent(`${escapedTab}!A:AZ`);
+      await sheetsApiRequest(
+        accessToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${appendRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ values: rowsToInsert })
+        },
+        fetchImpl
+      );
+    }
   }
 
   return {
@@ -578,11 +810,17 @@ export async function appendEvaluatedRows({
     spreadsheetTitle: target.spreadsheetTitle,
     sheetTitle: target.sheetTitle,
     sheetUrl: urlInfo.url,
-    addedCount: rowsToAppend.length,
+    channelRowMatched: matchedRowIndices.length > 0,
+    matchedRowNumbers: matchedRowIndices.map(i => i + 1),
+    insertedAtRow,
+    updatedCount,
+    addedCount: rowsToInsert.length,
     skippedDuplicates,
-    totalInputRows: candidateRows.length
+    totalInputRows: contacts.length
   };
 }
+
+export const syncChannelContacts = appendEvaluatedRows;
 
 export async function checkStatus({
   sheetUrl = '',
@@ -632,6 +870,8 @@ function parseCliArgs(argv) {
   const command = argv[0] || 'status';
   const opts = {
     input: '',
+    channelUrl: '',
+    includeUnconfirmed: false,
     sheetUrl: '',
     sheetUrlFile: DEFAULT_SHEET_URL_FILE,
     sheetName: '',
@@ -643,6 +883,8 @@ function parseCliArgs(argv) {
     const arg = argv[i];
     const next = () => argv[++i];
     if (arg === '--input' || arg === '-i') opts.input = next() || '';
+    else if (arg === '--channel-url' || arg === '--youtube') opts.channelUrl = next() || '';
+    else if (arg === '--include-unconfirmed') opts.includeUnconfirmed = true;
     else if (arg === '--sheet-url') opts.sheetUrl = next() || '';
     else if (arg === '--sheet-url-file') opts.sheetUrlFile = path.resolve(next() || DEFAULT_SHEET_URL_FILE);
     else if (arg === '--sheet-name' || arg === '--tab') opts.sheetName = next() || '';
@@ -669,7 +911,7 @@ async function main() {
     if (!res.ready) process.exitCode = 1;
     return;
   }
-  if (command === 'append') {
+  if (command === 'append' || command === 'sync') {
     if (!opts.input) {
       throw new Error('Missing --input <evaluated-json-file>');
     }
@@ -679,7 +921,7 @@ async function main() {
     console.log(JSON.stringify(res, null, 2));
     return;
   }
-  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|append> [--input <file.json>] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
+  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|sync|append> [--input <file.json>] [--channel-url <url>] [--include-unconfirmed] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
   process.exit(1);
 }
 

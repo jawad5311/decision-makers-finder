@@ -65,6 +65,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
 1. Write the evaluated output to `orchestrator/runs/<domain>-evaluated.json` using this JSON schema:
    ```json
    {
+     "channelUrl": "https://www.youtube.com/@TargetChannel",
      "company": "Target Company Name",
      "domain": "example.com",
      "confirmed": [
@@ -91,13 +92,14 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
      ]
    }
    ```
-   - Include `confirmed` rows always.
-   - Include `unconfirmed` rows only when applicable (matching the final output rules in `decision-makers-finder-skill`).
-2. Append the rows to the Google Sheet configured in `google-sheet-url.txt`:
+   - Include `channelUrl` whenever a YouTube channel URL is provided so the sync script locates the channel's existing row(s) in `YouTube Channel Link` (otherwise it falls back to matching `Website`).
+   - By default, only `confirmed` contacts are synced to the sheet.
+2. Sync the confirmed contacts to the Google Sheet configured in `google-sheet-url.txt`:
    ```powershell
-   node orchestrator/google-sheets.mjs append --input orchestrator/runs/<domain>-evaluated.json
+   node orchestrator/google-sheets.mjs sync --input orchestrator/runs/<domain>-evaluated.json
    ```
-   - The script automatically creates the header row if the tab is empty and skips duplicates (same domain/company + LinkedIn URL).
+   - Finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
+   - Populates `First Name`, `Last Name`, `Title / Role`, `Business Name`, `Website`, and `LinkedIn`.
 
 ## Step 4: Present final output to the user
 
