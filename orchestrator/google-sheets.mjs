@@ -157,6 +157,11 @@ export async function authorizeOAuth({
 
     const server = http.createServer(async (req, res) => {
       const address = server.address();
+      if (!address || typeof address === 'string') {
+        res.writeHead(503);
+        res.end('Server closing');
+        return;
+      }
       const redirectUri = `http://127.0.0.1:${address.port}/oauth2callback`;
       const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${address.port}`);
       if (reqUrl.pathname !== '/oauth2callback') {
