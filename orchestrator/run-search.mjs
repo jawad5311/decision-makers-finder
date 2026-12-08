@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
-const RUNS_DIR = path.join(__dirname, 'runs');
+export const RUNS_DIR = path.join(ROOT_DIR, 'runs');
 export const DEFAULT_CHROME_PROFILE_EMAIL_FILE = path.join(ROOT_DIR, 'chrome-profile-email.txt');
 export const DEFAULT_BRIDGE_PORT = 47832;
 
@@ -361,7 +361,7 @@ export function extractChannelFolderName(channelUrlOrHandle, fallbackDomain = ''
   if (raw) {
     const atMatch = raw.match(/@([a-z0-9._-]+)/i);
     if (atMatch) {
-      return sanitize(`@${atMatch[1]}`);
+      return sanitize(atMatch[1]);
     }
     const cleaned = raw
       .replace(/^https?:\/\//i, '')
@@ -370,7 +370,7 @@ export function extractChannelFolderName(channelUrlOrHandle, fallbackDomain = ''
       .replace(/\/(?:videos|featured|about|streams|shorts|playlists|community|posts)\/?$/i, '')
       .replace(/\/+$/, '');
     const parts = cleaned.split('/').filter(Boolean);
-    const tail = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+    const tail = (parts.length > 1 ? parts[parts.length - 1] : parts[0] || '').replace(/^@+/, '');
     if (tail) {
       return sanitize(tail);
     }

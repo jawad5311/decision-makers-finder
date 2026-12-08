@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   DEFAULT_BRIDGE_PORT,
+  RUNS_DIR,
   normalizeDomain,
   extractChannelFolderName,
   buildBridgeHtml,
@@ -52,9 +53,11 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
   assert.equal(args.channelUrl, 'https://www.youtube.com/@HousingWire/videos');
-  assert.equal(extractChannelFolderName(args.channelUrl, 'housingwire.com'), '@HousingWire');
-  assert.equal(extractChannelFolderName('youtube.com/@keepingitrealpodcast4208', 'keepingitrealpod.com'), '@keepingitrealpodcast4208');
+  assert.equal(extractChannelFolderName(args.channelUrl, 'housingwire.com'), 'HousingWire');
+  assert.equal(extractChannelFolderName('youtube.com/@keepingitrealpodcast4208', 'keepingitrealpod.com'), 'keepingitrealpodcast4208');
   assert.equal(extractChannelFolderName('', 'example.com'), 'example.com');
+  assert.equal(path.basename(RUNS_DIR), 'runs');
+  assert.equal(path.basename(path.dirname(RUNS_DIR)), 'decision-makers-finder');
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
   assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
   assert.equal(args.rawQueries, true);
