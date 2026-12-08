@@ -10,12 +10,9 @@ const MONITOR_PAGE = 'monitor.html';
 const SETTINGS_PAGE = 'settings.html';
 const MAX_LOGS = 200;
 const MAX_HISTORY_RUNS = 10;
-const SEARCH_DELAY_MIN_MS = 1000;
-const SEARCH_DELAY_MAX_MS = 2000;
 const PROFILE_DELAY_MIN_MS = 15000;
 const PROFILE_DELAY_MAX_MS = 30000;
 const MAX_PROFILE_TABS = 3;
-let searchLaunchTimer = null;
 let stateOperations = Promise.resolve();
 
 // Tab updates, result messages, and Stop can arrive together. Serialize writes
@@ -44,10 +41,6 @@ function buildSearchUrl(domain, query, linkedIn = false, rawQueries = false) {
 
 function randomDelayMs(minSeconds, maxSeconds) {
   return (Math.floor(Math.random() * (maxSeconds - minSeconds + 1)) + minSeconds) * 1000;
-}
-
-function randomMsBetween(minMs, maxMs) {
-  return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
 }
 
 function validateHttpUrl(rawValue, sourceLabel = 'settings') {
@@ -481,8 +474,6 @@ async function openSettingsWindow() {
 }
 
 async function finishRun(phase = 'complete', logMessage = '') {
-  clearTimeout(searchLaunchTimer);
-  searchLaunchTimer = null;
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
   const state = await getRunState();
   const prevSearchTabs = [...new Set([...(state.searchTabIds || []), ...(state.searchTabId != null ? [state.searchTabId] : [])])];
@@ -925,20 +916,12 @@ async function acceptGoogleResults(message, sender) {
   }
 
   if (hasMoreQueries) {
-    const delayMs = randomMsBetween(SEARCH_DELAY_MIN_MS, SEARCH_DELAY_MAX_MS);
-    const nextQueryLabel = baseState.queries[baseState.nextQueryIndex];
-    logs = appendLog(
-      logs,
-      'info',
-      `Waiting ${(delayMs / 1000).toFixed(1)}s before typing next query in search bar`,
-      `Up next: "${nextQueryLabel}"`
-    );
     const nextTabQueries = { ...(state.searchTabQueries || {}) };
     delete nextTabQueries[tabId];
     const nextState = {
       ...baseState,
       savedRows,
-      waitingNextDelay: true,
+      waitingNextDelay: false,
       searchTabQueries: nextTabQueries,
       logs
     };
@@ -952,14 +935,7 @@ async function acceptGoogleResults(message, sender) {
       newUniqueCount,
       totalSaved: nextProfileLinks.length
     });
-
-    clearTimeout(searchLaunchTimer);
-    searchLaunchTimer = setTimeout(() => {
-      searchLaunchTimer = null;
-      enqueueStateOperation(launchNextSearch).catch(() =>
-        enqueueStateOperation(() => finishRun('error'))
-      );
-    }, delayMs);
+    await launchNextSearch();
 
     return { accepted: true, profiles: nextProfileLinks.length };
   }
@@ -986,8 +962,6 @@ async function pauseRun() {
     return { paused: Boolean(state.paused), state };
   }
   const resumeAction = state.waitingNextDelay ? 'launch-next-search' : state.resumeAction || null;
-  clearTimeout(searchLaunchTimer);
-  searchLaunchTimer = null;
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
   const nextState = await setRunState({
     ...state,
@@ -1324,14 +1298,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       };
       await setRunState(nextState);
       if (nextState.nextQueryIndex < nextState.queries.length && !remaining.length && !nextState.waitingNextDelay) {
-        const delayMs = randomMsBetween(SEARCH_DELAY_MIN_MS, SEARCH_DELAY_MAX_MS);
-        clearTimeout(searchLaunchTimer);
-        searchLaunchTimer = setTimeout(() => {
-          searchLaunchTimer = null;
-          enqueueStateOperation(launchNextSearch).catch(() =>
-            enqueueStateOperation(() => finishRun('error'))
-          );
-        }, delayMs);
+        await launchNextSearch();
       } else if (nextState.nextQueryIndex >= nextState.queries.length && !remaining.length) {
         await startProfileQueue(nextState);
       }

@@ -337,10 +337,15 @@
     searchPageTabId = context.tabId;
     searchPageRunId = context.state.runId;
     searchPageKey = pageKeyFor(location.href);
-    let readyAt = null;
     let reportedVerification = false;
     let pollTimer = null;
+    let loadListenerAttached = false;
     const startedAt = Date.now();
+    const detachLoadListener = () => {
+      if (!loadListenerAttached) return;
+      loadListenerAttached = false;
+      window.removeEventListener('load', onLoad);
+    };
     const sendResults = () => {
       if (!canProcessGooglePage() || googlePageReported) return;
       const needsVerification = verificationRequired();
@@ -356,10 +361,12 @@
         }
         if (!location.pathname.startsWith('/sorry/')) {
           clearTimeout(pollTimer);
-          pollTimer = setTimeout(poll, 1000);
+          pollTimer = setTimeout(poll, 500);
         }
         return;
       }
+      detachLoadListener();
+      clearTimeout(pollTimer);
       googlePageReported = true;
       activePollTrigger = null;
       chrome.runtime.sendMessage({
@@ -369,37 +376,37 @@
         records: collectGoogleRecords()
       });
     };
+    const onLoad = () => {
+      loadListenerAttached = false;
+      clearTimeout(pollTimer);
+      poll();
+    };
     const poll = () => {
       if (!canProcessGooglePage() || googlePageReported || !isGooglePage()) {
+        detachLoadListener();
+        clearTimeout(pollTimer);
         activePollTrigger = null;
         return;
       }
       if (runState.phase === 'paused') {
         clearTimeout(pollTimer);
-        pollTimer = setTimeout(poll, 300);
+        pollTimer = setTimeout(poll, 200);
         return;
       }
       if (verificationRequired()) return sendResults();
-      if (document.readyState === 'complete' && readyAt === null) {
-        readyAt = Date.now();
-        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+      if (document.readyState === 'complete' || Date.now() - startedAt >= 15000) return sendResults();
+      if (!loadListenerAttached) {
+        loadListenerAttached = true;
+        window.addEventListener('load', onLoad, { once: true });
       }
-      const now = Date.now();
-      // Wait for the load event and a settling period so late-rendered result
-      // anchors are included, but always report within a bounded interval.
-      if ((readyAt !== null && now - readyAt >= 3500) || now - startedAt >= 15000) return sendResults();
       clearTimeout(pollTimer);
-      pollTimer = setTimeout(poll, 250);
+      pollTimer = setTimeout(poll, 100);
     };
     activePollTrigger = () => {
       clearTimeout(pollTimer);
       poll();
     };
-    if (document.readyState === 'loading') {
-      window.addEventListener('load', () => setTimeout(poll, 250), { once: true });
-    } else {
-      poll();
-    }
+    poll();
   }
 
   function showFloatingNotice(id, text, timeoutMs) {
@@ -812,10 +819,10 @@
           return;
         }
         checks += 1;
-        if (checks < 25) setTimeout(watchSpaNavigation, 300);
+        if (checks < 160) setTimeout(watchSpaNavigation, 50);
       };
-      setTimeout(watchSpaNavigation, 400);
-    }, 100);
+      setTimeout(watchSpaNavigation, 50);
+    }, 0);
 
     return true;
   }

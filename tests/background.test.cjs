@@ -212,7 +212,7 @@ const start = (h, queries = ['owner', 'CEO', 'founder', 'director'], extra = {})
 const results = (h, id, links, records) =>
   h.message({ type: 'GOOGLE_RESULTS_READY', links, records }, id);
 
-test('focuses Google search tab first then shows log window, and types subsequent queries in the same search tab with 1–2s delay', async () => {
+test('focuses Google search tab first then shows log window, and types subsequent queries immediately in the same search tab with no artificial delay', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner', 'CEO', 'founder', 'director'], { openLinkedInProfiles: true });
 
@@ -239,7 +239,7 @@ test('focuses Google search tab first then shows log window, and types subsequen
   assert.equal(h.created.length, 1);
   assert.equal(h.sentMessages.length, 0);
 
-  // Query 0 completes -> tab is NOT closed; rows saved; waits 1–2s before typing query 1 into search bar.
+  // Query 0 completes -> tab is NOT closed; rows saved; immediately types query 1 into search bar (0ms delay).
   const alice = 'https://www.linkedin.com/in/alice/';
   await results(h, searchTabId, [alice], [{ link: alice, heading: 'Alice Smith - Owner, Co-Founder', div1: 'Owner, Co-Founder', div2: 'Leads Example, UK' }]);
   assert.equal(h.removed.length, 0);
@@ -249,33 +249,26 @@ test('focuses Google search tab first then shows log window, and types subsequen
   assert.equal(h.state().savedRows[0].description, 'Leads Example UK');
   assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,heading,title,description\n${alice},Alice Smith - Owner Co-Founder,Owner Co-Founder,Leads Example UK`);
 
-  await h.advance(5999);
-  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
-
-  await h.advance(7000);
   const queryMsgs1 = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
   assert.equal(queryMsgs1.length, 1);
   assert.equal(queryMsgs1[0].id, searchTabId);
   assert.equal(queryMsgs1[0].message.queryText, 'example.com CEO');
-  assert.ok(queryMsgs1[0].time - 5000 >= 1000 && queryMsgs1[0].time - 5000 <= 2000);
+  assert.equal(queryMsgs1[0].time, 5000);
   assert.equal(h.created.length, 1);
 
   // Google search bar submit reloads without #dmf-run hash — GET_SEARCH_PAGE_CONTEXT still recognizes the same tab.
   const ctx1 = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/search?q=example.com%20CEO' }, searchTabId, 1);
   assert.equal(ctx1.activeSearch, true);
 
-  // Complete queries 1, 2, 3 in the SAME tab.
+  // Complete queries 1, 2, 3 in the SAME tab immediately without waiting on timers.
   const bob = 'https://www.linkedin.com/in/bob/';
   await results(h, searchTabId, [alice.toUpperCase(), bob], [{ link: bob, div1: 'CEO', div2: 'Chief Exec' }]);
   assert.equal(h.state().savedRows.length, 2);
   assert.equal(h.state().savedRows[0].profileUrl, alice);
   assert.equal(h.removed.length, 0);
-
-  await h.advance(9000);
   assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').at(-1).message.queryText, 'example.com founder');
 
   await results(h, searchTabId, []);
-  await h.advance(11000);
   assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').at(-1).message.queryText, 'example.com director');
 
   // Final query finishes -> closes the single search tab and starts opening profiles.
@@ -294,7 +287,6 @@ test('falls back to tabs.update on the same search tab if search bar message fai
   const searchTabId = h.created[0].id;
 
   await results(h, searchTabId, []);
-  await h.advance(2500);
 
   assert.equal(h.created.length, 1);
   assert.equal(h.updatedTabs.length, 1);
@@ -314,12 +306,11 @@ test('each new run opens a brand new log window instead of reusing the previous 
   assert.match(h.createdWindows[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
 });
 
-test('Stop cancels pending 1–2s query delay, closes open search tab, and ignores late results', async () => {
+test('Stop closes open search tab immediately and ignores late results', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h);
   const searchTabId = h.created[0].id;
 
-  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
   await h.message({ type: 'STOP_SEARCH_RUN' });
   await h.advance(5000);
 
@@ -351,7 +342,6 @@ test('verification retains its tab, supports FOCUS_SEARCH_TAB, and resumes next 
   assert.equal(returnCtx.activeSearch, true);
 
   await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
-  await h.advance(7000);
   const queryMsgs = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
   assert.equal(queryMsgs.length, 1);
   assert.equal(queryMsgs[0].message.queryText, 'example.com CEO');
@@ -420,13 +410,15 @@ test('pause and resume halts searches cleanly and Stop while paused closes the s
   await start(h, ['owner', 'CEO', 'founder']);
   const searchTabId = h.created[0].id;
 
-  // Query 0 finishes -> 1-2s delay timer is pending. Pause cancels it and holds phase='paused'.
-  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
+  // Pause while Query 0 is running, then Query 0 results arrive -> saved without advancing to Query 1.
   const paused = await h.message({ type: 'PAUSE_SEARCH_RUN' });
   assert.equal(paused.paused, true);
   assert.equal(h.state().running, true);
   assert.equal(h.state().phase, 'paused');
 
+  await results(h, searchTabId, ['https://www.linkedin.com/in/alice/']);
+  assert.equal(h.state().profileLinks.length, 1);
+  assert.equal(h.state().phase, 'paused');
   await h.advance(5000);
   assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
 
@@ -533,8 +525,8 @@ test('orchestrated background run opens minimized window, focuses on CAPTCHA, re
   assert.ok(reMinimized, 'Expected search window to re-minimize after CAPTCHA completion');
   assert.equal(events().at(-1).event, 'progress');
 
-  // Advance delay -> query 1 runs -> completes and posts finished payload to local bridge.
-  await h.advance(3000);
+  // Query 1 was dispatched immediately on query 0 completion -> complete query 1 and verify finished payload.
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 1);
   await results(h, searchTabId, []);
   const finishedEvt = events().at(-1);
   assert.equal(finishedEvt.event, 'finished');
