@@ -31,6 +31,7 @@ Before running, the project workspace (`decision-makers-finder`) provides:
    node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
    ```
    - Use the returned `domain` (normalized from the `Website` column) and `businessName` for Steps 1–3, and preserve `channelUrl` for Step 3 sync.
+   - Also inspect the returned `upworkJobDesc`, `channelCategory`, and `niche` (when available) to help determine whether the channel is a podcast before running Step 1.
    - If `found` is `false` or `website` is empty, stop and tell the user so they can confirm the channel URL or provide the website directly.
 3. **If the user supplied a company website URL directly:**
    Normalize it to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
@@ -44,10 +45,19 @@ node orchestrator/run-search.mjs --domain <domain>
 ```
 
 Optional flags when requested by the user:
+- `--extra-query "<query>"` (repeatable) or `--extra-queries "<q1>;;<q2>"` — append extra queries to the extension's saved Settings queries for this run only (deduplicated case-insensitively without replacing Settings).
 - `--query "<query>"` (repeatable) or `--queries "<q1>;;<q2>"` or `--queries-file <path>` — override the extension's saved Settings queries.
 - `--linkedin true|false` — override the extension's LinkedIn query toggle.
 - `--window-state normal` — keep the background search window unfocused instead of minimized.
 - `--open-monitor` — also open the extension Log Window.
+
+### Podcast detection rule
+Before running Step 1, check `businessName`, `youtubeChannelLink`, `website`, `channelCategory`, `niche`, `upworkJobDesc` (from Step 0 lookup), and the user's prompt:
+- If any of these indicate the channel is a **podcast** (e.g., mentions podcast, pod, podcast host, podcast show, or interview show), append `--extra-query "podcast host"` so the extension runs `"podcast host"` in addition to the user's saved Settings queries:
+  ```powershell
+  node orchestrator/run-search.mjs --domain <domain> --extra-query "podcast host"
+  ```
+- For non-podcast channels/companies, omit `--extra-query "podcast host"` so no extra Google search is run.
 
 ### What happens automatically
 - Opens a brief loopback trigger tab (`127.0.0.1`) in the user's **real Chrome** session, hands off the job to the extension, and immediately closes the trigger tab.

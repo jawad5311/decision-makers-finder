@@ -9,7 +9,7 @@ function harness(options = {}) {
   let nextId = 100;
   let nextWindowId = 10;
   let timerId = 0;
-  let stored = {};
+  let stored = options.initialStorage ? structuredClone(options.initialStorage) : {};
   let messageListener;
   let alarmListener;
   let removedListener;
@@ -535,4 +535,27 @@ test('orchestrated background run opens minimized window, focuses on CAPTCHA, re
   assert.match(finishedEvt.csv, /^Company: harringtonstarr\.com\n\nprofile url,heading,title,description/);
   // Background mode must NOT overwrite user clipboard via COPY_EXPORT_TEXT.
   assert.equal(h.sentMessages.some(m => m.message?.type === 'COPY_EXPORT_TEXT'), false);
+});
+
+test('orchestrated run appends extraQueries to savedSettings.queries without overriding or duplicating', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    withFetch: true,
+    initialStorage: { queries: ['decision makers', 'CEO'] }
+  });
+
+  const started = await h.message({
+    type: 'START_ORCHESTRATED_RUN',
+    job: {
+      jobId: 'job-pod-1',
+      token: 'tok-pod',
+      callbackUrl: 'http://127.0.0.1:45679',
+      domain: 'mypodcast.fm',
+      extraQueries: ['podcast host', 'ceo'],
+      windowState: 'minimized'
+    }
+  }, 7, 1);
+
+  assert.equal(started.started, true);
+  assert.deepEqual(h.state().queries, ['decision makers', 'CEO', 'podcast host']);
 });

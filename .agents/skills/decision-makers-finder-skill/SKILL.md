@@ -119,7 +119,7 @@ Treat harmless capitalization, punctuation, and common abbreviations as equivale
 
 ## Output eligibility
 
-Only the primary designation list may appear in the confirmed ranked table. Do not promote a generic Vice President, Chief Customer Officer, COO, Associate Vice President, or other related role into the confirmed table unless it also matches a listed designation. When fewer than 3 confirmed priority matches exist, place those company-linked people after the confirmed table under **Unconfirmed profiles**, even when the company connection is confirmed, and state the person's role, LinkedIn URL (if found), evidence, and the reason the contact is not a confirmed designation match.
+Only the primary designation list may appear in the confirmed ranked table. Do not promote a generic Vice President, Chief Customer Officer, COO, Associate Vice President, or other related role into the confirmed table unless it also matches a listed designation. For **podcast channels**, a **Podcast Host** who is also evidenced as the **Founder, Co-Founder, Owner, Creator, or Executive Producer** of an independent/creator-led podcast qualifies as Tier 7 (Founder / Co-Founder / Owner); a company-employed or media-network **Podcast Host / Host / Presenter** with no ownership or marketing-leadership title belongs in **Unconfirmed profiles** (when fewer than 3 confirmed priority matches exist). When fewer than 3 confirmed priority matches exist, place those company-linked people after the confirmed table under **Unconfirmed profiles**, even when the company connection is confirmed, and state the person's role, LinkedIn URL (if found), evidence, and the reason the contact is not a confirmed designation match.
 
 ## Name and evidence handling
 
@@ -135,8 +135,8 @@ Do not invent titles, company affiliations, employment dates, LinkedIn URLs, or 
 
 For every retained contact (in both **Confirmed ranked matches** and **Unconfirmed profiles**), evaluate **Relevancy** and choose strictly between two values:
 
-- **`Decision Maker`**: The person has real authority / power to make decisions over marketing, partnerships, vendor selection, or business strategy (for example: Founder, Co-Founder, Owner, CEO, President, CMO, Chief Marketing & Communications Officer, VP of Marketing, Head of Marketing, Marketing Director / Director of Marketing, or a solo marketing lead at a small business with clear decision-making authority).
-- **`Relevant`**: The person is connected to the target company or its marketing/content team, but appears to be an assistant, coordinator, specialist, associate, subordinate reporting under a senior decision maker, or otherwise does not hold decision-making power.
+- **`Decision Maker`**: The person has real authority / power to make decisions over marketing, partnerships, vendor selection, or business strategy (for example: Founder, Co-Founder, Owner, CEO, President, CMO, Chief Marketing & Communications Officer, VP of Marketing, Head of Marketing, Marketing Director / Director of Marketing, a solo marketing lead at a small business with clear decision-making authority, or an independent/creator-led Podcast Host who is also the Founder, Owner, Creator, or Executive Producer).
+- **`Relevant`**: The person is connected to the target company or its marketing/content team, but appears to be an assistant, coordinator, specialist, associate, subordinate reporting under a senior decision maker, a company-employed or media-network Podcast Host / Presenter without ownership or marketing-leadership authority, or otherwise does not hold decision-making power.
 
 ## Output
 

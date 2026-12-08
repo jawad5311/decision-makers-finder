@@ -633,11 +633,14 @@ export async function appendEvaluatedRows({
   const titleCol = findCol('title / role', 7);
   const businessNameCol = findCol('business name', 8);
   const youtubeCol = findCol('youtube channel link', 9);
+  const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);
+  const nicheCol = findCol('niche', 13);
   const websiteCol = findCol('website', 14);
   const countryCol = findCol('country', 15);
   const linkedinCol = findCol('linkedin', 16);
   const leadTypeCol = findCol('lead type', 18);
+  const upworkJobDescCol = findCol('upwork job desc', 19);
 
   const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
   const targetChannelKey = normalizeChannelUrl(
@@ -952,11 +955,14 @@ export async function lookupChannelInSheet({
     matchedRowNumbers: [],
     businessName: '',
     youtubeChannelLink: '',
+    channelCategory: '',
+    niche: '',
     website: '',
     domain: '',
     subscribers: '',
     country: '',
     leadType: '',
+    upworkJobDesc: '',
     existingContacts: []
   };
 
@@ -974,11 +980,14 @@ export async function lookupChannelInSheet({
   const titleCol = findCol('title / role', 7);
   const businessNameCol = findCol('business name', 8);
   const youtubeCol = findCol('youtube channel link', 9);
+  const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);
+  const nicheCol = findCol('niche', 13);
   const websiteCol = findCol('website', 14);
   const countryCol = findCol('country', 15);
   const linkedinCol = findCol('linkedin', 16);
   const leadTypeCol = findCol('lead type', 18);
+  const upworkJobDescCol = findCol('upwork job desc', 19);
 
   const matchedRowIndices = [];
   for (let i = 1; i < existingValues.length; i += 1) {
@@ -992,16 +1001,17 @@ export async function lookupChannelInSheet({
   }
 
   const mainRow = existingValues[matchedRowIndices[0]] || [];
-  let website = String(mainRow[websiteCol] || '').trim();
-  if (!website) {
-    for (const idx of matchedRowIndices.slice(1)) {
-      const candidate = String(existingValues[idx]?.[websiteCol] || '').trim();
-      if (candidate) {
-        website = candidate;
-        break;
-      }
+  const firstNonEmpty = (colIdx) => {
+    for (const idx of matchedRowIndices) {
+      const candidate = String(existingValues[idx]?.[colIdx] || '').trim();
+      if (candidate) return candidate;
     }
-  }
+    return '';
+  };
+  const website = firstNonEmpty(websiteCol);
+  const channelCategory = firstNonEmpty(channelCategoryCol);
+  const niche = firstNonEmpty(nicheCol);
+  const upworkJobDesc = firstNonEmpty(upworkJobDescCol);
 
   return {
     ok: true,
@@ -1016,11 +1026,14 @@ export async function lookupChannelInSheet({
     matchedRowNumbers: matchedRowIndices.map(i => i + 1),
     businessName: String(mainRow[businessNameCol] || '').trim(),
     youtubeChannelLink: String(mainRow[youtubeCol] || '').trim(),
+    channelCategory,
+    niche,
     website,
     domain: normalizeDomainForDedup(website),
     subscribers: String(mainRow[subscribersCol] ?? '').trim(),
     country: String(mainRow[countryCol] || '').trim(),
     leadType: String(mainRow[leadTypeCol] || '').trim(),
+    upworkJobDesc,
     existingContacts: matchedRowIndices.map(idx => {
       const r = existingValues[idx] || [];
       return {

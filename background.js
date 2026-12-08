@@ -698,8 +698,18 @@ async function startRun(message, sender) {
     queries: ['decision makers'],
     settingsWindowId: null
   });
-  const rawQueries = Array.isArray(message.queries) && message.queries.length ? message.queries : savedSettings.queries;
-  const queries = Array.isArray(rawQueries) ? rawQueries.map(value => String(value).trim()).filter(Boolean) : [];
+  const baseQueries = Array.isArray(message.queries) && message.queries.length ? message.queries : savedSettings.queries;
+  const extraQueries = Array.isArray(message.extraQueries) ? message.extraQueries : [];
+  const seenQueries = new Set();
+  const queries = [...(Array.isArray(baseQueries) ? baseQueries : []), ...extraQueries]
+    .map(value => String(value).trim())
+    .filter(value => {
+      if (!value) return false;
+      const key = value.toLowerCase();
+      if (seenQueries.has(key)) return false;
+      seenQueries.add(key);
+      return true;
+    });
   await chrome.storage.local.set({ [EXPORT_TEXT_KEY]: '' });
   const linkedIn = typeof message.linkedIn === 'boolean'
     ? message.linkedIn
@@ -1098,6 +1108,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const result = await startRun({
         domain: job.domain,
         queries: Array.isArray(job.queries) ? job.queries : undefined,
+        extraQueries: Array.isArray(job.extraQueries) ? job.extraQueries : undefined,
         linkedIn: typeof job.linkedIn === 'boolean' ? job.linkedIn : undefined,
         openLinkedInProfiles: false,
         backgroundMode: true,

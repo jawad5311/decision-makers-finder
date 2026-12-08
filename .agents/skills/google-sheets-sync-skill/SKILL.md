@@ -35,7 +35,7 @@ node orchestrator/google-sheets.mjs auth
 ```powershell
 node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
 ```
-Finds the first matching row in `YouTube Channel Link` (normalizing `https://www.youtube.com/@Handle/`, `m.youtube.com`, `/videos`, `@Handle`) and returns `found`, `firstRowNumber`, `matchedRowNumbers`, `businessName`, `website`, `domain`, `subscribers`, `country`, `leadType`, and `existingContacts`.
+Finds the first matching row in `YouTube Channel Link` (normalizing `https://www.youtube.com/@Handle/`, `m.youtube.com`, `/videos`, `@Handle`) and returns `found`, `firstRowNumber`, `matchedRowNumbers`, `businessName`, `channelCategory`, `niche`, `website`, `domain`, `subscribers`, `country`, `leadType`, `upworkJobDesc`, and `existingContacts`.
 
 ### 4. Sync evaluated contacts into the Google Sheet
 ```powershell

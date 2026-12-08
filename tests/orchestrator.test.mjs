@@ -33,12 +33,15 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--domain', 'https://www.harringtonstarr.com',
     '--query', 'CMO',
     '--queries', 'Founder;;Head of Marketing',
+    '--extra-query', 'podcast host',
+    '--extra-queries', 'executive producer;;podcast host',
     '--linkedin', 'true',
     '--window-state', 'normal',
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
+  assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
   assert.equal(args.linkedIn, true);
   assert.equal(args.windowState, 'normal');
   assert.equal(args.openMonitor, true);
@@ -530,7 +533,9 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
       'First Name': 'HousingWire',
       'Business Name': 'HousingWire',
       'YouTube Channel Link': 'youtube.com/@HousingWire',
+      'Channel Category': 'Real Estate',
       'Subscribers': '8970',
+      'Niche': 'Mortgage Podcast',
       'Website': 'https://www.housingwire.com/',
       'Country': 'United States',
       'LinkedIn': 'linkedin.com/company/housingwire',
@@ -546,7 +551,8 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
       'Website': 'https://www.housingwire.com/',
       'Country': 'United States',
       'LinkedIn': 'linkedin.com/in/claytoncollins',
-      'Lead Type': 'Out-Bound'
+      'Lead Type': 'Out-Bound',
+      'Upwork Job Desc': 'Looking for YouTube SEO help for our weekly housing podcast.'
     })
   ];
 
@@ -581,11 +587,14 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
   assert.equal(found.firstRowNumber, 2);
   assert.deepEqual(found.matchedRowNumbers, [2, 3]);
   assert.equal(found.businessName, 'HousingWire');
+  assert.equal(found.channelCategory, 'Real Estate');
+  assert.equal(found.niche, 'Mortgage Podcast');
   assert.equal(found.website, 'https://www.housingwire.com/');
   assert.equal(found.domain, 'housingwire.com');
   assert.equal(found.subscribers, '8970');
   assert.equal(found.country, 'United States');
   assert.equal(found.leadType, 'Out-Bound');
+  assert.equal(found.upworkJobDesc, 'Looking for YouTube SEO help for our weekly housing podcast.');
   assert.equal(found.existingContacts.length, 2);
   assert.equal(found.existingContacts[1].linkedinUrl, 'linkedin.com/in/claytoncollins');
 
@@ -600,6 +609,9 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
   assert.equal(missing.found, false);
   assert.equal(missing.website, '');
   assert.equal(missing.domain, '');
+  assert.equal(missing.channelCategory, '');
+  assert.equal(missing.niche, '');
+  assert.equal(missing.upworkJobDesc, '');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
