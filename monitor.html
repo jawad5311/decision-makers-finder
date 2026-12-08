@@ -237,7 +237,7 @@
       flex: 1 1 auto;
       min-height: 0;
       display: grid;
-      grid-template-rows: minmax(150px, 0.42fr) minmax(210px, 0.58fr);
+      grid-template-rows: minmax(150px, 0.36fr) minmax(260px, 0.64fr);
       gap: 12px;
       padding: 14px 18px;
       overflow: hidden;
@@ -386,19 +386,24 @@
 
     .data-table th:first-child,
     .data-table td:first-child {
-      width: 38px;
+      width: 40px;
       padding-left: 14px;
       color: var(--text-tertiary);
     }
 
     .data-table th:nth-child(2),
     .data-table td:nth-child(2) {
-      width: 36%;
+      width: 23%;
     }
 
     .data-table th:nth-child(3),
     .data-table td:nth-child(3) {
-      width: 24%;
+      width: 22%;
+    }
+
+    .data-table th:nth-child(4),
+    .data-table td:nth-child(4) {
+      width: 22%;
     }
 
     .data-table thead th:last-child,
@@ -602,6 +607,7 @@
               <tr>
                 <th>#</th>
                 <th>Profile URL</th>
+                <th>Heading</th>
                 <th>Title</th>
                 <th>Description</th>
               </tr>

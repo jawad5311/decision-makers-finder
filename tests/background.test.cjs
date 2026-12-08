@@ -193,14 +193,14 @@ function harness(options = {}) {
   };
 }
 
-const start = (h, queries = ['owner', 'CEO', 'founder', 'director']) =>
-  h.message({ type: 'START_SEARCH_RUN', domain: 'www.example.com', queries, sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+const start = (h, queries = ['owner', 'CEO', 'founder', 'director'], extra = {}) =>
+  h.message({ type: 'START_SEARCH_RUN', domain: 'www.example.com', queries, sourceTabId: 7, sourceWindowId: 1, ...extra }, 7, 1);
 const results = (h, id, links, records) =>
   h.message({ type: 'GOOGLE_RESULTS_READY', links, records }, id);
 
 test('focuses Google search tab first then shows log window, and types subsequent queries in the same search tab with 1–2s delay', async () => {
   const h = harness({ withRuntimeGetUrl: true });
-  await start(h);
+  await start(h, ['owner', 'CEO', 'founder', 'director'], { openLinkedInProfiles: true });
 
   // Order on start: focus Google search tab next to source tab (index 3, active: true), then open log window.
   assert.equal(h.created.length, 1);
@@ -211,6 +211,8 @@ test('focuses Google search tab first then shows log window, and types subsequen
 
   assert.equal(h.createdWindows.length, 1);
   assert.match(h.createdWindows[0].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
+  assert.equal(h.createdWindows[0].width, 1120);
+  assert.equal(h.createdWindows[0].height, 820);
   assert.equal(h.createdWindows[0].focused, true);
 
   const searchTabId = h.created[0].id;
@@ -225,12 +227,13 @@ test('focuses Google search tab first then shows log window, and types subsequen
 
   // Query 0 completes -> tab is NOT closed; rows saved; waits 1–2s before typing query 1 into search bar.
   const alice = 'https://www.linkedin.com/in/alice/';
-  await results(h, searchTabId, [alice], [{ link: alice, div1: 'Owner, Co-Founder', div2: 'Leads Example, UK' }]);
+  await results(h, searchTabId, [alice], [{ link: alice, heading: 'Alice Smith - Owner, Co-Founder', div1: 'Owner, Co-Founder', div2: 'Leads Example, UK' }]);
   assert.equal(h.removed.length, 0);
   assert.equal(h.state().savedRows.length, 1);
+  assert.equal(h.state().savedRows[0].heading, 'Alice Smith - Owner Co-Founder');
   assert.equal(h.state().savedRows[0].title, 'Owner Co-Founder');
   assert.equal(h.state().savedRows[0].description, 'Leads Example UK');
-  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,title,description\n${alice},Owner Co-Founder,Leads Example UK`);
+  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,heading,title,description\n${alice},Alice Smith - Owner Co-Founder,Owner Co-Founder,Leads Example UK`);
 
   await h.advance(5999);
   assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
@@ -344,14 +347,14 @@ test('openLinkedInProfiles=false completes cleanly without opening Google Sheets
   const h = harness({ withRuntimeGetUrl: true });
   await h.message({ type: 'START_SEARCH_RUN', domain: 'example.com', queries: ['owner'], openLinkedInProfiles: false, sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
   const link = 'https://www.linkedin.com/in/alice/';
-  await results(h, h.created[0].id, [link], [{ link, div1: 'Founder', div2: 'Company description' }]);
+  await results(h, h.created[0].id, [link], [{ link, heading: 'Chris Marais - Head of Marketing & Communications', div1: 'Founder', div2: 'Company description' }]);
   await h.flush();
 
   assert.equal(h.created.length, 1);
   assert.equal(h.created.some(t => String(t.url).includes('sheets.new')), false);
   assert.equal(h.state().running, false);
   assert.equal(h.state().phase, 'complete');
-  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,title,description\n${link},Founder,Company description`);
+  assert.equal(h.storage().decisionMakerExportText, `Company: example.com\n\nprofile url,heading,title,description\n${link},Chris Marais - Head of Marketing & Communications,Founder,Company description`);
   assert.equal(h.sentMessages.at(-1).message.type, 'COPY_EXPORT_TEXT');
 });
 
@@ -390,7 +393,7 @@ test('settings window opens and reuses settings.html and AI config stores skill 
   const ctx = await h.message({ type: 'GET_AI_ANALYSIS_CONTEXT', url: 'https://chatgpt.com/g/g-custom' }, aiTab.id, aiTab.windowId);
   assert.equal(ctx.active, true);
   assert.equal(ctx.skillName, '$lead-analyzer');
-  assert.match(ctx.dataText, /^Company: example\.com\n\nprofile url,title,description/);
+  assert.match(ctx.dataText, /^Company: example\.com\n\nprofile url,heading,title,description/);
 
   await h.message({ type: 'AI_ANALYSIS_STATUS', runId, done: true, level: 'success', message: 'Typed "$lead-analyzer", pasted data, and pressed Enter' }, aiTab.id, aiTab.windowId);
   const ctxAfter = await h.message({ type: 'GET_AI_ANALYSIS_CONTEXT', url: 'https://chatgpt.com/g/g-custom' }, aiTab.id, aiTab.windowId);

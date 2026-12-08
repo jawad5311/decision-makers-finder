@@ -263,16 +263,33 @@
     for (const anchor of document.querySelectorAll('a[href]')) {
       const link = linkedInProfileUrl(anchor.href);
       if (!link) continue;
+      const anchorHeading = anchor.querySelector?.('h3.LC20lb') || anchor.querySelector?.('h3');
       let container = anchor;
+      let matched = false;
       for (let i = 0; i < 8 && container; i += 1) {
+        const heading = anchorHeading || container.querySelector?.('h3.LC20lb') || container.querySelector?.('h3');
         const div1 = container.querySelector?.('div.YrbPuc');
         const div2 = container.querySelector?.('div.VwiC3b') ||
           container.querySelector?.('[data-sncf="1"] div.yXK7lf, [data-sncf="1"] > div:not(.YrbPuc)');
         if (div1 || div2) {
-          records.push({ link, div1: div1?.innerText?.trim() || '', div2: div2?.innerText?.trim() || '' });
+          records.push({
+            link,
+            heading: (heading?.innerText || heading?.textContent || '').trim(),
+            div1: (div1?.innerText || div1?.textContent || '').trim(),
+            div2: (div2?.innerText || div2?.textContent || '').trim()
+          });
+          matched = true;
           break;
         }
         container = container.parentElement;
+      }
+      if (!matched && anchorHeading) {
+        records.push({
+          link,
+          heading: (anchorHeading.innerText || anchorHeading.textContent || '').trim(),
+          div1: '',
+          div2: ''
+        });
       }
     }
     return records;

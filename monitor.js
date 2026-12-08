@@ -56,6 +56,7 @@ function buildRowsFromState(state) {
   if (Array.isArray(state?.savedRows) && state.savedRows.length) {
     return state.savedRows.map(row => ({
       link: sanitizeCell(row.profileUrl || row.link || ''),
+      heading: sanitizeCell(row.heading || ''),
       title: sanitizeCell(row.title || ''),
       description: sanitizeCell(row.description || '')
     }));
@@ -66,6 +67,7 @@ function buildRowsFromState(state) {
     const matches = records.filter(item => String(item.link).toLowerCase() === String(link).toLowerCase());
     return {
       link: sanitizeCell(link),
+      heading: sanitizeCell(matches.find(item => item.heading)?.heading || ''),
       title: sanitizeCell(matches.find(item => item.div1)?.div1 || ''),
       description: sanitizeCell(matches.find(item => item.div2)?.div2 || '')
     };
@@ -73,7 +75,7 @@ function buildRowsFromState(state) {
 }
 
 function rowsToCsv(rows, domain = '') {
-  const all = [['profile url', 'title', 'description'], ...rows.map(r => [r.link, r.title, r.description])];
+  const all = [['profile url', 'heading', 'title', 'description'], ...rows.map(r => [r.link, r.heading, r.title, r.description])];
   const csv = all.map(row => row.map(value => sanitizeCell(value)).join(',')).join('\n');
   const cleanHost = String(domain || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0].trim();
   return cleanHost ? `Company: ${cleanHost}\n\n${csv}` : csv;
@@ -232,6 +234,14 @@ function renderSavedData(rows, state) {
     });
     urlTd.appendChild(anchor);
 
+    const headingTd = document.createElement('td');
+    if (row.heading) {
+      headingTd.textContent = row.heading;
+    } else {
+      headingTd.className = 'cell-muted';
+      headingTd.textContent = '—';
+    }
+
     const titleTd = document.createElement('td');
     if (row.title) {
       titleTd.textContent = row.title;
@@ -248,7 +258,7 @@ function renderSavedData(rows, state) {
       descTd.textContent = '—';
     }
 
-    tr.append(idxTd, urlTd, titleTd, descTd);
+    tr.append(idxTd, urlTd, headingTd, titleTd, descTd);
     dataRows.appendChild(tr);
   });
 }

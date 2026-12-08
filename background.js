@@ -119,6 +119,7 @@ function buildSavedRows(state) {
     const matches = (state.records || []).filter(item => String(item.link).toLowerCase() === String(link).toLowerCase());
     return {
       profileUrl: sanitizeCell(link),
+      heading: sanitizeCell(matches.find(item => item.heading)?.heading || ''),
       title: sanitizeCell(matches.find(item => item.div1)?.div1 || ''),
       description: sanitizeCell(matches.find(item => item.div2)?.div2 || '')
     };
@@ -127,8 +128,8 @@ function buildSavedRows(state) {
 
 function buildExportRows(state) {
   return [
-    ['profile url', 'title', 'description'],
-    ...buildSavedRows(state).map(row => [row.profileUrl, row.title, row.description])
+    ['profile url', 'heading', 'title', 'description'],
+    ...buildSavedRows(state).map(row => [row.profileUrl, row.heading, row.title, row.description])
   ];
 }
 
@@ -326,8 +327,8 @@ async function openMonitorWindow(state, { focus = true, forceNew = false } = {})
   const createOptions = {
     url: monitorUrl,
     type: 'popup',
-    width: 600,
-    height: 740,
+    width: 1120,
+    height: 820,
     focused: focus
   };
 
@@ -694,6 +695,7 @@ async function acceptGoogleResults(message, sender) {
   const records = (Array.isArray(message.records) ? message.records : []).map(item => ({
     ...item,
     link: sanitizeCell(item?.link),
+    heading: sanitizeCell(item?.heading),
     div1: sanitizeCell(item?.div1),
     div2: sanitizeCell(item?.div2)
   }));
