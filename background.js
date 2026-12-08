@@ -3,6 +3,8 @@ const RUN_HISTORY_KEY = 'decisionMakerRunHistory';
 const EXPORT_TEXT_KEY = 'decisionMakerExportText';
 const PENDING_AI_KEY = 'decisionMakerPendingAi';
 const NEXT_PROFILE_ALARM = 'dmf-next-profile';
+const BRIDGE_POLL_ALARM = 'dmf-orchestrator-bridge-poll';
+const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:47832';
 const AI_URL_FILE = 'ai-url.txt';
 const MONITOR_PAGE = 'monitor.html';
 const SETTINGS_PAGE = 'settings.html';
@@ -1103,44 +1105,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'START_ORCHESTRATED_RUN') {
-    enqueueStateOperation(async () => {
-      const job = message.job || {};
-      const callbackUrl = validateLocalCallbackUrl(job.callbackUrl);
-      if (!callbackUrl || !job.jobId) {
-        return { started: false, error: 'Invalid local orchestrator callback URL.' };
-      }
-      const triggerTabId = sender.tab?.id ?? null;
-      const result = await startRun({
-        domain: job.domain,
-        queries: Array.isArray(job.queries) ? job.queries : undefined,
-        extraQueries: Array.isArray(job.extraQueries) ? job.extraQueries : undefined,
-        linkedIn: typeof job.linkedIn === 'boolean' ? job.linkedIn : undefined,
-        openLinkedInProfiles: false,
-        backgroundMode: true,
-        windowState: job.windowState === 'focused'
-          ? 'focused'
-          : (job.windowState === 'normal' ? 'normal' : 'minimized'),
-        openMonitor: Boolean(job.openMonitor),
-        orchestrator: {
-          jobId: String(job.jobId),
-          token: String(job.token || ''),
-          callbackUrl
-        }
-      }, sender);
-      if (Number.isInteger(triggerTabId)) {
-        await chrome.tabs.remove(triggerTabId).catch(() => undefined);
-      }
-      if (!result?.started) {
-        await notifyOrchestrator({
-          orchestrator: { jobId: String(job.jobId), token: String(job.token || ''), callbackUrl },
-          domain: cleanDomain(job.domain),
-          phase: 'error',
-          savedRows: [],
-          logs: []
-        }, 'error', { error: result?.error || 'Could not start orchestrated search.' });
-      }
-      return result;
-    }).then(sendResponse).catch(error => sendResponse({ started: false, error: String(error) }));
+    enqueueStateOperation(() => startOrchestratedJob(message.job, sender))
+      .then(sendResponse)
+      .catch(error => sendResponse({ started: false, error: String(error) }));
     return true;
   }
   if (message?.type === 'START_SEARCH_RUN') {
@@ -1300,6 +1267,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === BRIDGE_POLL_ALARM) {
+    runBridgePollBurst();
+    return;
+  }
   if (alarm.name !== NEXT_PROFILE_ALARM) return;
   enqueueStateOperation(async () => {
     const state = await getRunState();
@@ -1384,4 +1355,117 @@ if (chrome.windows?.onRemoved?.addListener) {
       }
     }).catch(() => undefined);
   });
+}
+
+async function startOrchestratedJob(job, sender = {}) {
+  const safeJob = job || {};
+  const callbackUrl = validateLocalCallbackUrl(safeJob.callbackUrl);
+  if (!callbackUrl || !safeJob.jobId) {
+    return { started: false, error: 'Invalid local orchestrator callback URL.' };
+  }
+  const triggerTabId = sender?.tab?.id ?? null;
+  const result = await startRun({
+    domain: safeJob.domain,
+    queries: Array.isArray(safeJob.queries) ? safeJob.queries : undefined,
+    extraQueries: Array.isArray(safeJob.extraQueries) ? safeJob.extraQueries : undefined,
+    linkedIn: typeof safeJob.linkedIn === 'boolean' ? safeJob.linkedIn : undefined,
+    openLinkedInProfiles: false,
+    backgroundMode: true,
+    windowState: safeJob.windowState === 'focused'
+      ? 'focused'
+      : (safeJob.windowState === 'normal' ? 'normal' : 'minimized'),
+    openMonitor: Boolean(safeJob.openMonitor),
+    orchestrator: {
+      jobId: String(safeJob.jobId),
+      token: String(safeJob.token || ''),
+      callbackUrl
+    }
+  }, sender);
+  if (Number.isInteger(triggerTabId)) {
+    await chrome.tabs.remove(triggerTabId).catch(() => undefined);
+  }
+  if (!result?.started) {
+    await notifyOrchestrator({
+      orchestrator: { jobId: String(safeJob.jobId), token: String(safeJob.token || ''), callbackUrl },
+      domain: cleanDomain(safeJob.domain),
+      phase: 'error',
+      savedRows: [],
+      logs: []
+    }, 'error', { error: result?.error || 'Could not start orchestrated search.' });
+  }
+  return result;
+}
+
+let bridgeBurstActive = false;
+
+async function pollOrchestratorBridgeOnce(bridgeUrl = DEFAULT_BRIDGE_URL) {
+  if (typeof fetch !== 'function') return false;
+  const state = await getRunState();
+  if (state.running) return false;
+  let timer = null;
+  try {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), 1500);
+    }
+    const res = await fetch(`${bridgeUrl}/next-job`, {
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!res || !res.ok || res.status !== 200) return false;
+    const data = await res.json().catch(() => null);
+    if (data?.job?.jobId && data?.job?.domain && data?.job?.callbackUrl) {
+      await enqueueStateOperation(() => startOrchestratedJob(data.job, {}));
+      return true;
+    }
+  } catch {
+    // Local orchestrator is not running; ignore silently.
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return false;
+}
+
+async function runBridgePollBurst() {
+  const claimed = await pollOrchestratorBridgeOnce();
+  if (claimed || typeof chrome.runtime?.id !== 'string' || bridgeBurstActive) return;
+  bridgeBurstActive = true;
+  try {
+    for (let i = 0; i < 7; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      const state = await getRunState();
+      if (state.running) break;
+      const gotJob = await pollOrchestratorBridgeOnce();
+      if (gotJob) break;
+    }
+  } finally {
+    bridgeBurstActive = false;
+  }
+}
+
+function ensureBridgePollAlarm() {
+  try {
+    chrome.alarms?.create?.(BRIDGE_POLL_ALARM, { periodInMinutes: 0.5 });
+  } catch {
+    // Ignore if alarms API is unavailable.
+  }
+}
+
+if (chrome.runtime?.onInstalled?.addListener) {
+  chrome.runtime.onInstalled.addListener(() => {
+    ensureBridgePollAlarm();
+    runBridgePollBurst();
+  });
+}
+
+if (chrome.runtime?.onStartup?.addListener) {
+  chrome.runtime.onStartup.addListener(() => {
+    ensureBridgePollAlarm();
+    runBridgePollBurst();
+  });
+}
+
+if (typeof chrome.runtime?.id === 'string') {
+  ensureBridgePollAlarm();
+  runBridgePollBurst();
 }

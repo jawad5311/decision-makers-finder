@@ -139,11 +139,20 @@ function harness(options = {}) {
     };
   }
 
+  let pendingNextJob = options.nextJob ? structuredClone(options.nextJob) : null;
   const fetchCalls = [];
   const fetchMock = async (url, init) => {
     fetchCalls.push({ url, init: structuredClone(init || {}) });
     if (url.endsWith('/ai-url.txt')) {
       return { ok: true, status: 200, text: async () => aiUrlText };
+    }
+    if (url.endsWith('/next-job')) {
+      if (pendingNextJob) {
+        const job = pendingNextJob;
+        pendingNextJob = null;
+        return { ok: true, status: 200, json: async () => ({ ok: true, job }) };
+      }
+      return { ok: true, status: 204, json: async () => null };
     }
     if (url.endsWith('/event')) {
       return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
@@ -183,7 +192,7 @@ function harness(options = {}) {
       }
       await flush();
     },
-    alarm: async () => { alarmListener({ name: 'dmf-next-profile' }); await flush(); },
+    alarm: async (name = 'dmf-next-profile') => { alarmListener({ name }); await flush(); },
     closeWindow: async id => {
       const win = openWindows.get(id);
       openWindows.delete(id);
@@ -585,4 +594,34 @@ test('orchestrated run with windowState=focused opens a focused window and does 
   await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, searchTabId, searchWinId);
   await results(h, searchTabId, []);
   assert.equal(h.updatedWindows.some(w => w.id === searchWinId && w.state === 'minimized'), false);
+});
+
+test('bridge poll alarm claims pending job from localhost /next-job and starts orchestrated search', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    withFetch: true,
+    nextJob: {
+      jobId: 'job-poll-1',
+      token: 'tok-poll',
+      callbackUrl: 'http://127.0.0.1:47832',
+      domain: 'keepingitrealpod.com',
+      extraQueries: ['podcast host'],
+      windowState: 'focused'
+    }
+  });
+
+  await h.alarm('dmf-orchestrator-bridge-poll');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  await h.flush();
+
+  assert.equal(h.fetchCalls.some(c => c.url === 'http://127.0.0.1:47832/next-job'), true);
+  assert.equal(h.createdWindows.length, 1);
+  assert.equal(h.createdWindows[0].focused, true);
+  assert.deepEqual(h.state().queries, ['decision makers', 'podcast host']);
+  const startedEvt = h.fetchCalls
+    .filter(c => c.url === 'http://127.0.0.1:47832/event')
+    .map(c => JSON.parse(c.init.body))
+    .find(e => e.event === 'started');
+  assert.ok(startedEvt);
+  assert.equal(startedEvt.jobId, 'job-poll-1');
 });

@@ -63,7 +63,7 @@ Before running Step 1, check `businessName`, `youtubeChannelLink`, `website`, `c
 - For non-podcast channels/companies, omit `--extra-query "podcast host"` so no extra Google search is run.
 
 ### What happens automatically
-- Opens a brief loopback trigger tab (`127.0.0.1`) in the user's **real Chrome** session, hands off the job to the extension, and immediately closes the trigger tab.
+- Starts a local loopback bridge on `http://127.0.0.1:47832` (with `/next-job` auto-polling by the extension's background service worker and `/dmf-bridge` fallback for interactive terminals), so the user's already-running **real Chrome** session picks up the job automatically within a few seconds.
 - Runs all search queries sequentially in a **minimized** Chrome window using the user's real Chrome session so their active work is undisturbed.
 - Extracts `profileUrl`, `heading` (`h3.LC20lb`), `title` (`div.YrbPuc`), and `description` (`div.VwiC3b`) for every LinkedIn result.
 - **CAPTCHA handling:** If Google shows `/sorry/` or a CAPTCHA challenge, the extension automatically restores and focuses the Chrome search window so the user can solve it, and prints a `[DMF] CAPTCHA / VERIFICATION NEEDED` message. **Never attempt to bypass a CAPTCHA.** Wait for the user to complete verification in Chrome; once solved, the extension re-minimizes the window and finishes the remaining queries.

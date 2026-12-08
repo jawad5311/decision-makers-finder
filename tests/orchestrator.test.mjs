@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  DEFAULT_BRIDGE_PORT,
   normalizeDomain,
   buildBridgeHtml,
   parseCliArgs,
@@ -43,6 +44,7 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--window-state', 'focused',
     '--profile-directory', 'Default',
     '--profile-email', 'jawad@ytgrowthexpert.com',
+    '--port', '48000',
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
@@ -52,7 +54,12 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
   assert.equal(args.windowState, 'focused');
   assert.equal(args.profileDirectory, 'Default');
   assert.equal(args.profileEmail, 'jawad@ytgrowthexpert.com');
+  assert.equal(args.port, 48000);
   assert.equal(args.openMonitor, true);
+
+  const defaultArgs = parseCliArgs(['--domain', 'example.com']);
+  assert.equal(defaultArgs.port, DEFAULT_BRIDGE_PORT);
+  assert.equal(defaultArgs.handshakeTimeoutMs, 45000);
 
   const html = buildBridgeHtml({ jobId: 'j1', domain: 'a.com', note: '</script><img src=x>' });
   assert.match(html, /meta name="dmf-orchestrator-bridge" content="1"/);

@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RUNS_DIR = path.join(__dirname, 'runs');
 export const DEFAULT_CHROME_PROFILE_EMAIL_FILE = path.join(ROOT_DIR, 'chrome-profile-email.txt');
+export const DEFAULT_BRIDGE_PORT = 47832;
 
 export function normalizeDomain(rawInput) {
   const trimmed = String(rawInput || '').trim();
@@ -364,7 +365,8 @@ export function parseCliArgs(argv) {
     profileDirectory: '',
     profileEmail: '',
     profileEmailFile: '',
-    handshakeTimeoutMs: 25000,
+    port: Number(process.env.DMF_BRIDGE_PORT) || DEFAULT_BRIDGE_PORT,
+    handshakeTimeoutMs: 45000,
     timeoutMs: 600000
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -405,8 +407,13 @@ export function parseCliArgs(argv) {
       args.profileEmail = String(next() || '').trim();
     } else if (arg === '--profile-email-file') {
       args.profileEmailFile = String(next() || '').trim();
+    } else if (arg === '--port') {
+      const parsedPort = Number(next());
+      if (Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535) {
+        args.port = parsedPort;
+      }
     } else if (arg === '--handshake-timeout-ms') {
-      args.handshakeTimeoutMs = Math.max(5000, Number(next()) || 25000);
+      args.handshakeTimeoutMs = Math.max(5000, Number(next()) || 45000);
     } else if (arg === '--timeout-ms') {
       args.timeoutMs = Math.max(30000, Number(next()) || 600000);
     } else if (!arg.startsWith('-') && !args.domain) {
@@ -432,10 +439,13 @@ export async function runOrchestratedSearch(options) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let handshakeDone = false;
+    let jobClaimed = false;
+    let claimReleaseTimer = null;
     let handshakeTimer = null;
     let overallTimer = null;
 
     const cleanup = () => {
+      clearTimeout(claimReleaseTimer);
       clearTimeout(handshakeTimer);
       clearTimeout(overallTimer);
       server.close();
@@ -455,29 +465,70 @@ export async function runOrchestratedSearch(options) {
       resolve(result);
     };
 
+    const makeJobPayload = (port) => {
+      const normalizedWindowState = options.windowState === 'focused'
+        ? 'focused'
+        : (options.windowState === 'normal' ? 'normal' : 'minimized');
+      return {
+        jobId,
+        token,
+        callbackUrl: `http://127.0.0.1:${port}`,
+        domain,
+        queries: Array.isArray(options.queries) && options.queries.length ? options.queries : undefined,
+        extraQueries: Array.isArray(options.extraQueries) && options.extraQueries.length ? options.extraQueries : undefined,
+        linkedIn: typeof options.linkedIn === 'boolean' ? options.linkedIn : undefined,
+        windowState: normalizedWindowState,
+        openMonitor: Boolean(options.openMonitor)
+      };
+    };
+
     const server = http.createServer((req, res) => {
       const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+
+      if (req.method === 'GET' && reqUrl.pathname === '/next-job') {
+        const origin = String(req.headers.origin || '').trim();
+        if (origin && !origin.startsWith('chrome-extension://')) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
+          return;
+        }
+        if (handshakeDone || jobClaimed) {
+          res.writeHead(204, { 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        const address = server.address();
+        if (!address || typeof address === 'string') {
+          res.writeHead(503);
+          res.end();
+          return;
+        }
+        jobClaimed = true;
+        clearTimeout(claimReleaseTimer);
+        claimReleaseTimer = setTimeout(() => {
+          if (!handshakeDone) jobClaimed = false;
+        }, 10000);
+        console.error('[DMF] Extension service worker claimed job via /next-job.');
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, job: makeJobPayload(address.port) }));
+        return;
+      }
 
       if (req.method === 'GET' && reqUrl.pathname === '/dmf-bridge') {
         console.error('[DMF] Bridge page loaded by Chrome.');
         const address = server.address();
-        const callbackUrl = `http://127.0.0.1:${address.port}`;
-        const normalizedWindowState = options.windowState === 'focused'
-          ? 'focused'
-          : (options.windowState === 'normal' ? 'normal' : 'minimized');
-        const jobPayload = {
-          jobId,
-          token,
-          callbackUrl,
-          domain,
-          queries: Array.isArray(options.queries) && options.queries.length ? options.queries : undefined,
-          extraQueries: Array.isArray(options.extraQueries) && options.extraQueries.length ? options.extraQueries : undefined,
-          linkedIn: typeof options.linkedIn === 'boolean' ? options.linkedIn : undefined,
-          windowState: normalizedWindowState,
-          openMonitor: Boolean(options.openMonitor)
-        };
+        if (!address || typeof address === 'string') {
+          res.writeHead(503);
+          res.end();
+          return;
+        }
+        if (handshakeDone || jobClaimed) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end('<!doctype html><html><body><p>Job already picked up by Decision Makers Finder extension.</p></body></html>');
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(buildBridgeHtml(jobPayload));
+        res.end(buildBridgeHtml(makeJobPayload(address.port)));
         return;
       }
 
@@ -511,6 +562,7 @@ export async function runOrchestratedSearch(options) {
           const evt = body.event;
           if (evt === 'started') {
             handshakeDone = true;
+            clearTimeout(claimReleaseTimer);
             clearTimeout(handshakeTimer);
             const totalQ = Array.isArray(body.queries) ? body.queries.length : 0;
             console.error(`[DMF] Background Chrome search started for ${body.domain} (${totalQ} ${totalQ === 1 ? 'query' : 'queries'}).`);
@@ -557,11 +609,25 @@ export async function runOrchestratedSearch(options) {
       res.end('Not found');
     });
 
-    server.on('error', fail);
-    server.listen(0, '127.0.0.1', () => {
+    const preferredPort = Number.isInteger(options.port)
+      ? options.port
+      : (Number(process.env.DMF_BRIDGE_PORT) || DEFAULT_BRIDGE_PORT);
+    let retriedEphemeral = false;
+
+    server.on('error', err => {
+      if (err && err.code === 'EADDRINUSE' && preferredPort !== 0 && !retriedEphemeral) {
+        retriedEphemeral = true;
+        console.error(`[DMF] Port ${preferredPort} is in use; falling back to an ephemeral port.`);
+        server.listen(0, '127.0.0.1');
+        return;
+      }
+      fail(err);
+    });
+
+    server.listen(preferredPort, '127.0.0.1', () => {
       const address = server.address();
       const bridgeUrl = `http://127.0.0.1:${address.port}/dmf-bridge?jobId=${encodeURIComponent(jobId)}`;
-      console.error(`[DMF] Local bridge listening on http://127.0.0.1:${address.port}`);
+      console.error(`[DMF] Local bridge listening on http://127.0.0.1:${address.port} (extension auto-poll ready)`);
       const launched = launchUrlInChrome(bridgeUrl, {
         chromeOverride: options.chrome,
         profileDirectory: options.profileDirectory,
@@ -579,7 +645,7 @@ export async function runOrchestratedSearch(options) {
             'Ensure Chrome is running and reload the unpacked extension in chrome://extensions.'
           ));
         }
-      }, options.handshakeTimeoutMs || 25000);
+      }, options.handshakeTimeoutMs || 45000);
 
       overallTimer = setTimeout(() => {
         fail(new Error('Timed out waiting for the background Chrome search to finish.'));
@@ -591,7 +657,7 @@ export async function runOrchestratedSearch(options) {
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.domain) {
-    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--profile-email <email>] [--out <file.json>]');
+    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--profile-email <email>] [--port <port>] [--out <file.json>]');
     process.exit(1);
   }
   const result = await runOrchestratedSearch(args);
