@@ -1,0 +1,4 @@
+interface:
+  display_name: "Google Sheets Sync Skill"
+  short_description: "OAuth authorization and deduplicated Google Sheets sync for decision makers"
+  default_prompt: "Check Google Sheets OAuth status, authorize if needed, and append evaluated decision-maker rows to the Google Sheet configured in google-sheet-url.txt."

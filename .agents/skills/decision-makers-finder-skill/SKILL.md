@@ -18,8 +18,9 @@ Do not use a LinkedIn connector. The confirmed output may contain only contacts 
 Accept a target company name and one or more candidate records. Each record may contain:
 
 - LinkedIn profile URL
-- title or headline
-- Google search description
+- Google search heading (`heading` / `h3`, e.g., `Chris Marais - Head of Marketing & Communications`)
+- title or headline (`title` / `div.YrbPuc`)
+- Google search description (`description` / `div.VwiC3b`)
 - person name, when available
 - official company website
 
@@ -31,7 +32,7 @@ Always evaluate all supplied profiles before performing any Google search or web
 
 ### Confirmed target-company link
 
-Mark a profile **Confirmed** for company-link purposes when its supplied title or description clearly connects the person to the target company, such as an explicit current employer, exact company or brand name, company website, or unmistakable company-specific wording. This confirms the company connection, not necessarily a qualifying designation.
+Mark a profile **Confirmed** for company-link purposes when its supplied heading, title, or description clearly connects the person to the target company, such as an explicit current employer, exact company or brand name, company website, or unmistakable company-specific wording. This confirms the company connection, not necessarily a qualifying designation.
 
 - Keep the profile.
 - Do not run Google verification on it if both company link and qualifying designation are already confirmed.
@@ -39,7 +40,7 @@ Mark a profile **Confirmed** for company-link purposes when its supplied title o
 
 ### Confirmed other-company profile
 
-Mark a profile **Rejected - other company** when the supplied title or description explicitly connects the person to a different company.
+Mark a profile **Rejected - other company** when the supplied heading, title, or description explicitly connects the person to a different company.
 
 - Reject the profile.
 - Do not run Google verification on it unless the user separately asks to recheck rejected profiles.
@@ -124,7 +125,7 @@ Only the primary designation list may appear in the confirmed ranked table. Do n
 
 Determine each person's name using this priority order:
 
-1. **Primary source:** Use the person's name when it is explicitly supplied or visible in the title, description, company website, or Google search result.
+1. **Primary source:** Use the person's name when it is explicitly supplied or visible in the search heading (`h3`), title, description, company website, or Google search result.
 2. **LinkedIn URL slug fallback:** Whenever no explicit name is available from the supplied data, website, or search result, inspect the LinkedIn profile URL slug (since LinkedIn slugs typically contain the person's first and last name—for example, `linkedin.com/in/jane-smith-123456/` → `Jane Smith`, stripping trailing numeric/alphanumeric profile IDs and separating hyphens or concatenated names into a readable name) and use that extracted name for Google search queries and output.
 3. **Final fallback:** Use `Name unavailable` only if the LinkedIn URL slug itself is opaque or generic and cannot reasonably be parsed as a person's name.
 

@@ -45,8 +45,13 @@
     });
   }
 
+  function isOrchestratorBridgePage() {
+    return (location.hostname === '127.0.0.1' || location.hostname === 'localhost') &&
+      Boolean(document.querySelector('meta[name="dmf-orchestrator-bridge"][content="1"]'));
+  }
+
   function canShowStartButton() {
-    return enabled && !runState.running && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted();
+    return enabled && !runState.running && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted() && !isOrchestratorBridgePage();
   }
 
   function ensureStyles() {
@@ -258,6 +263,11 @@
     }
   }
 
+  function cleanElementText(el) {
+    if (!el) return '';
+    return String(el.innerText || '').trim() || String(el.textContent || '').trim();
+  }
+
   function collectGoogleRecords() {
     const records = [];
     for (const anchor of document.querySelectorAll('a[href]')) {
@@ -274,9 +284,9 @@
         if (div1 || div2) {
           records.push({
             link,
-            heading: (heading?.innerText || heading?.textContent || '').trim(),
-            div1: (div1?.innerText || div1?.textContent || '').trim(),
-            div2: (div2?.innerText || div2?.textContent || '').trim()
+            heading: cleanElementText(heading),
+            div1: cleanElementText(div1),
+            div2: cleanElementText(div2)
           });
           matched = true;
           break;
@@ -286,7 +296,7 @@
       if (!matched && anchorHeading) {
         records.push({
           link,
-          heading: (anchorHeading.innerText || anchorHeading.textContent || '').trim(),
+          heading: cleanElementText(anchorHeading),
           div1: '',
           div2: ''
         });
@@ -835,6 +845,34 @@
     return true;
   });
 
+  async function maybeTriggerOrchestratedRun() {
+    if (!isOrchestratorBridgePage()) return;
+    const payloadEl = document.getElementById('dmf-job-payload');
+    if (!payloadEl) return;
+    let job;
+    try {
+      job = JSON.parse(payloadEl.textContent || '{}');
+    } catch {
+      return;
+    }
+    if (!job?.jobId || !job?.domain || !job?.callbackUrl) return;
+    const statusEl = document.getElementById('dmf-bridge-status');
+    if (statusEl) statusEl.textContent = 'Starting background search in Chrome…';
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'START_ORCHESTRATED_RUN',
+        job
+      });
+      if (statusEl) {
+        statusEl.textContent = res?.started
+          ? 'Background search started. Closing trigger tab…'
+          : `Could not start search: ${res?.error || 'unknown error'}`;
+      }
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Extension error: ${String(error)}`;
+    }
+  }
+
   chrome.storage.local.get({ enabled: true, queries: [DEFAULT_QUERY], blacklist: [], [RUN_STATE_KEY]: { running: false, phase: 'idle' } }, result => {
     enabled = result.enabled !== false;
     settings = {
@@ -845,6 +883,7 @@
     renderControls();
     reportGooglePage();
     runAiAnalysisAutomation();
+    maybeTriggerOrchestratedRun();
   });
 
   chrome.storage.onChanged.addListener(changes => {
@@ -857,7 +896,7 @@
     if (changes[RUN_STATE_KEY]) {
       const previous = runState;
       runState = changes[RUN_STATE_KEY].newValue || { running: false, phase: 'idle' };
-      if (previous.running && !runState.running && runState.phase === 'complete') showCompletionToast(runState);
+      if (previous.running && !runState.running && runState.phase === 'complete' && !runState.backgroundMode) showCompletionToast(runState);
       if (previous.phase === 'paused' && runState.phase === 'searching') {
         if (activePollTrigger && !googlePageReported) activePollTrigger();
         else if (!googlePageReported && !googlePageProcessing) reportGooglePage();

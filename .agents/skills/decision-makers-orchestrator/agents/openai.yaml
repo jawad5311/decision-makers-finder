@@ -1,0 +1,4 @@
+interface:
+  display_name: "Decision Makers Orchestrator"
+  short_description: "Run background Chrome search, evaluate decision makers, and sync to Google Sheets"
+  default_prompt: "Given a company URL, run the background Chrome search via the extension, evaluate and rank decision makers with decision-makers-finder-skill, display the ranked tables, and append results to the configured Google Sheet."

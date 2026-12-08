@@ -139,9 +139,14 @@ function harness(options = {}) {
     };
   }
 
-  const fetchMock = async url => {
+  const fetchCalls = [];
+  const fetchMock = async (url, init) => {
+    fetchCalls.push({ url, init: structuredClone(init || {}) });
     if (url.endsWith('/ai-url.txt')) {
       return { ok: true, status: 200, text: async () => aiUrlText };
+    }
+    if (url.endsWith('/event')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
     }
     return { ok: false, status: 404, text: async () => '' };
   };
@@ -162,7 +167,7 @@ function harness(options = {}) {
     await vm.runInContext('stateOperations', context);
   };
   return {
-    created, updatedTabs, removed, alarms, sentMessages, createdWindows, updatedWindows, removedWindows, openWindows, eventOrder,
+    created, updatedTabs, removed, alarms, sentMessages, createdWindows, updatedWindows, removedWindows, openWindows, eventOrder, fetchCalls,
     setAiUrlText: text => { aiUrlText = text; },
     setNextQueryBarHandler: fn => { nextQueryBarHandler = fn; },
     setStorage: async values => chrome.storage.local.set(values),
@@ -460,4 +465,74 @@ test('resume nudges active search tab when paused mid-query and falls back to re
   assert.equal(h.state().phase, 'searching');
   assert.equal(h.updatedTabs.at(-1).id, searchTabId);
   assert.match(h.updatedTabs.at(-1).url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
+});
+
+test('orchestrated background run opens minimized window, focuses on CAPTCHA, re-minimizes, and posts final data to local bridge', async () => {
+  const h = harness({ withRuntimeGetUrl: true, withFetch: true });
+
+  // Non-localhost callback URL must be rejected.
+  const rejected = await h.message({
+    type: 'START_ORCHESTRATED_RUN',
+    job: { jobId: 'job-bad', token: 'tok', callbackUrl: 'https://evil.example', domain: 'harringtonstarr.com' }
+  }, 7, 1);
+  assert.equal(rejected.started, false);
+
+  const started = await h.message({
+    type: 'START_ORCHESTRATED_RUN',
+    job: {
+      jobId: 'job-123',
+      token: 'secret-tok',
+      callbackUrl: 'http://127.0.0.1:45678',
+      domain: 'harringtonstarr.com',
+      queries: ['CMO', 'Head of Marketing'],
+      windowState: 'minimized'
+    }
+  }, 7, 1);
+
+  assert.equal(started.started, true);
+  // Trigger tab (7) closed immediately, dedicated minimized search window created, no Log Window opened.
+  assert.ok(h.removed.includes(7));
+  assert.equal(h.createdWindows.length, 1);
+  assert.equal(h.createdWindows[0].state, 'minimized');
+  const searchWinId = h.createdWindows[0].id;
+  const searchTabId = h.createdWindows[0].tabs[0].id;
+
+  const events = () => h.fetchCalls
+    .filter(c => c.url === 'http://127.0.0.1:45678/event')
+    .map(c => JSON.parse(c.init.body));
+
+  assert.equal(events()[0].event, 'started');
+  assert.equal(events()[0].jobId, 'job-123');
+  assert.equal(events()[0].token, 'secret-tok');
+
+  // Google CAPTCHA appears -> Chrome search window is restored and focused, orchestrator notified.
+  await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, searchTabId, searchWinId);
+  assert.equal(h.state().phase, 'waiting-verification');
+  const focusCall = h.updatedWindows.find(w => w.id === searchWinId && w.state === 'normal' && w.focused === true);
+  assert.ok(focusCall, 'Expected minimized search window to be restored and focused on CAPTCHA');
+  assert.equal(events().at(-1).event, 'verification-required');
+
+  // User completes CAPTCHA -> query 0 results arrive -> window re-minimizes for remaining query.
+  const chris = 'https://www.linkedin.com/in/christianmarais/';
+  await results(h, searchTabId, [chris], [{
+    link: chris,
+    heading: 'Chris Marais - Head of Marketing & Communications',
+    div1: 'Head of Marketing & Communications · Harrington Starr',
+    div2: 'Marketing leader at Harrington Starr'
+  }]);
+  const reMinimized = h.updatedWindows.find(w => w.id === searchWinId && w.state === 'minimized');
+  assert.ok(reMinimized, 'Expected search window to re-minimize after CAPTCHA completion');
+  assert.equal(events().at(-1).event, 'progress');
+
+  // Advance delay -> query 1 runs -> completes and posts finished payload to local bridge.
+  await h.advance(3000);
+  await results(h, searchTabId, []);
+  const finishedEvt = events().at(-1);
+  assert.equal(finishedEvt.event, 'finished');
+  assert.equal(finishedEvt.phase, 'complete');
+  assert.equal(finishedEvt.savedRows.length, 1);
+  assert.equal(finishedEvt.savedRows[0].heading, 'Chris Marais - Head of Marketing & Communications');
+  assert.match(finishedEvt.csv, /^Company: harringtonstarr\.com\n\nprofile url,heading,title,description/);
+  // Background mode must NOT overwrite user clipboard via COPY_EXPORT_TEXT.
+  assert.equal(h.sentMessages.some(m => m.message?.type === 'COPY_EXPORT_TEXT'), false);
 });

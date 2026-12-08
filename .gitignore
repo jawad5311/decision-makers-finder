@@ -1,0 +1,10 @@
+# OAuth credentials & tokens (never commit!)
+oauth/client_secret.json
+oauth/token.json
+
+# Orchestrator runtime artifacts
+orchestrator/runs/
+
+# Local OS / editor noise
+.DS_Store
+Thumbs.db

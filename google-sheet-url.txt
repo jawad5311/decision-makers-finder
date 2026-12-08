@@ -1,0 +1,5 @@
+# Paste the Google Sheet URL where evaluated decision makers should be saved on the line below.
+# Lines starting with # are ignored.
+# Tip: Include #gid=<tab-id> at the end if you want to target a specific tab in the spreadsheet.
+# Example:
+# https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit#gid=0

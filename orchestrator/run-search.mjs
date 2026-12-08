@@ -1,0 +1,339 @@
+#!/usr/bin/env node
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const RUNS_DIR = path.join(__dirname, 'runs');
+
+export function normalizeDomain(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return '';
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    return parsed.hostname.toLowerCase().replace(/^www\./, '').trim();
+  } catch {
+    return trimmed
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split(/[/?#]/)[0]
+      .trim();
+  }
+}
+
+export function escapeHtmlForScript(jsonString) {
+  return String(jsonString).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+}
+
+export function buildBridgeHtml(jobPayload) {
+  const safeJson = escapeHtmlForScript(JSON.stringify(jobPayload));
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="dmf-orchestrator-bridge" content="1">
+  <title>Decision Makers Finder — Starting Background Search</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #161618; color: #f5f5f7; margin: 0; padding: 32px; }
+    .card { max-width: 520px; margin: 0 auto; padding: 20px 24px; border-radius: 12px; background: #1f1f23; border: 1px solid rgba(255,255,255,0.12); }
+    h1 { margin: 0 0 8px; font-size: 16px; }
+    p { margin: 0; font-size: 13px; color: #a8a8b2; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Decision Makers Finder Orchestrator</h1>
+    <p id="dmf-bridge-status">Handing off search job to the Decision Makers Finder Chrome extension…</p>
+  </div>
+  <script type="application/json" id="dmf-job-payload">${safeJson}</script>
+</body>
+</html>`;
+}
+
+export function findChromeExecutable(overridePath = '') {
+  if (overridePath && fs.existsSync(overridePath)) return overridePath;
+  const envPath = process.env.DMF_CHROME_PATH || process.env.CHROME_PATH;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const programFiles = process.env.PROGRAMFILES || 'C:\\Program Files';
+    const programFilesX86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    candidates.push(
+      path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+    );
+  } else if (process.platform === 'darwin') {
+    candidates.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+  } else {
+    candidates.push('/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser');
+  }
+  return candidates.find(candidate => candidate && fs.existsSync(candidate)) || null;
+}
+
+function launchUrlInChrome(url, chromeOverride = '') {
+  const chromeExe = findChromeExecutable(chromeOverride);
+  if (chromeExe) {
+    const child = spawn(chromeExe, [url], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+    child.unref();
+    return { launcher: chromeExe };
+  }
+
+  if (process.platform === 'win32') {
+    const child = spawn('cmd', ['/c', 'start', '', url], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    child.unref();
+    return { launcher: 'cmd start' };
+  }
+  if (process.platform === 'darwin') {
+    const child = spawn('open', ['-a', 'Google Chrome', url], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { launcher: 'open' };
+  }
+  const child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+  child.unref();
+  return { launcher: 'xdg-open' };
+}
+
+export function parseCliArgs(argv) {
+  const args = {
+    domain: '',
+    queries: [],
+    queriesFile: '',
+    linkedIn: undefined,
+    windowState: 'minimized',
+    openMonitor: false,
+    out: '',
+    chrome: '',
+    handshakeTimeoutMs: 25000,
+    timeoutMs: 600000
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => argv[++i];
+    if (arg === '--domain' || arg === '-d') {
+      args.domain = next() || '';
+    } else if (arg === '--query' || arg === '-q') {
+      const val = next();
+      if (val) args.queries.push(val);
+    } else if (arg === '--queries') {
+      const raw = next() || '';
+      args.queries.push(...raw.split(';;').map(v => v.trim()).filter(Boolean));
+    } else if (arg === '--queries-file') {
+      args.queriesFile = next() || '';
+    } else if (arg === '--linkedin') {
+      const val = String(next() || '').toLowerCase();
+      if (val === 'true' || val === '1' || val === 'yes') args.linkedIn = true;
+      else if (val === 'false' || val === '0' || val === 'no') args.linkedIn = false;
+    } else if (arg === '--window-state') {
+      const val = String(next() || '').toLowerCase();
+      args.windowState = val === 'normal' ? 'normal' : 'minimized';
+    } else if (arg === '--open-monitor') {
+      args.openMonitor = true;
+    } else if (arg === '--out' || arg === '-o') {
+      args.out = next() || '';
+    } else if (arg === '--chrome') {
+      args.chrome = next() || '';
+    } else if (arg === '--handshake-timeout-ms') {
+      args.handshakeTimeoutMs = Math.max(5000, Number(next()) || 25000);
+    } else if (arg === '--timeout-ms') {
+      args.timeoutMs = Math.max(30000, Number(next()) || 600000);
+    } else if (!arg.startsWith('-') && !args.domain) {
+      args.domain = arg;
+    }
+  }
+  if (args.queriesFile) {
+    const raw = fs.readFileSync(path.resolve(args.queriesFile), 'utf8');
+    const lines = raw.split(/\r?\n/).map(v => v.trim()).filter(v => v && !v.startsWith('#'));
+    args.queries.push(...lines);
+  }
+  return args;
+}
+
+export async function runOrchestratedSearch(options) {
+  const domain = normalizeDomain(options.domain);
+  if (!domain) {
+    throw new Error('Missing --domain <company-url-or-domain>.');
+  }
+  const jobId = `job-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const token = crypto.randomBytes(16).toString('hex');
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let handshakeDone = false;
+    let handshakeTimer = null;
+    let overallTimer = null;
+
+    const cleanup = () => {
+      clearTimeout(handshakeTimer);
+      clearTimeout(overallTimer);
+      server.close();
+    };
+
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+
+      if (req.method === 'GET' && reqUrl.pathname === '/dmf-bridge') {
+        const address = server.address();
+        const callbackUrl = `http://127.0.0.1:${address.port}`;
+        const jobPayload = {
+          jobId,
+          token,
+          callbackUrl,
+          domain,
+          queries: Array.isArray(options.queries) && options.queries.length ? options.queries : undefined,
+          linkedIn: typeof options.linkedIn === 'boolean' ? options.linkedIn : undefined,
+          windowState: options.windowState === 'normal' ? 'normal' : 'minimized',
+          openMonitor: Boolean(options.openMonitor)
+        };
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(buildBridgeHtml(jobPayload));
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/event') {
+        let rawBody = '';
+        req.on('data', chunk => {
+          rawBody += chunk;
+          if (rawBody.length > 5 * 1024 * 1024) {
+            res.writeHead(413);
+            res.end();
+            req.destroy();
+          }
+        });
+        req.on('end', () => {
+          let body;
+          try {
+            body = JSON.parse(rawBody || '{}');
+          } catch {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+            return;
+          }
+          if (body.jobId !== jobId || body.token !== token) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unauthorized job token' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+
+          const evt = body.event;
+          if (evt === 'started') {
+            handshakeDone = true;
+            clearTimeout(handshakeTimer);
+            const totalQ = Array.isArray(body.queries) ? body.queries.length : 0;
+            console.error(`[DMF] Background Chrome search started for ${body.domain} (${totalQ} ${totalQ === 1 ? 'query' : 'queries'}).`);
+          } else if (evt === 'progress') {
+            console.error(`[DMF] Collected "${body.queryLabel || 'search'}" (+${body.newUniqueCount || 0} new, ${body.totalSaved || 0} unique saved).`);
+          } else if (evt === 'verification-required') {
+            console.error(`[DMF] CAPTCHA / VERIFICATION NEEDED for "${body.queryLabel || 'search'}" — Chrome search window has been focused. Complete the verification in Chrome and the run will resume automatically.`);
+          } else if (evt === 'error') {
+            fail(new Error(body.error || 'Extension reported an error starting the search.'));
+          } else if (evt === 'finished') {
+            fs.mkdirSync(RUNS_DIR, { recursive: true });
+            const safeSlug = domain.replace(/[^a-z0-9.-]/gi, '_');
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const outJsonPath = options.out
+              ? path.resolve(options.out)
+              : path.join(RUNS_DIR, `${safeSlug}-${stamp}-search.json`);
+            const outCsvPath = outJsonPath.replace(/\.json$/i, '') + '.csv';
+            fs.mkdirSync(path.dirname(outJsonPath), { recursive: true });
+
+            const resultPayload = {
+              ok: body.phase === 'complete',
+              phase: body.phase,
+              runId: body.runId,
+              domain: body.domain || domain,
+              queries: body.queries || [],
+              queriesCompleted: body.queriesCompleted || 0,
+              totalProfilesFound: body.totalProfilesFound || 0,
+              uniqueCount: Array.isArray(body.savedRows) ? body.savedRows.length : 0,
+              savedRows: body.savedRows || [],
+              csv: body.csv || '',
+              jsonPath: outJsonPath,
+              csvPath: outCsvPath
+            };
+            fs.writeFileSync(outJsonPath, JSON.stringify(resultPayload, null, 2), 'utf8');
+            fs.writeFileSync(outCsvPath, resultPayload.csv, 'utf8');
+            console.error(`[DMF] Search ${body.phase}: ${resultPayload.uniqueCount} unique profiles saved -> ${outJsonPath}`);
+            finish(resultPayload);
+          }
+        });
+        return;
+      }
+
+      res.writeHead(404);
+      res.end('Not found');
+    });
+
+    server.on('error', fail);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const bridgeUrl = `http://127.0.0.1:${address.port}/dmf-bridge?jobId=${encodeURIComponent(jobId)}`;
+      console.error(`[DMF] Local bridge listening on http://127.0.0.1:${address.port}`);
+      const launched = launchUrlInChrome(bridgeUrl, options.chrome);
+      console.error(`[DMF] Triggered real Chrome session (${launched.launcher}) for ${domain}…`);
+
+      handshakeTimer = setTimeout(() => {
+        if (!handshakeDone) {
+          fail(new Error(
+            'Timed out waiting for the Decision Makers Finder Chrome extension to pick up the background search job. ' +
+            'Ensure Chrome is running and reload the unpacked extension in chrome://extensions.'
+          ));
+        }
+      }, options.handshakeTimeoutMs || 25000);
+
+      overallTimer = setTimeout(() => {
+        fail(new Error('Timed out waiting for the background Chrome search to finish.'));
+      }, options.timeoutMs || 600000);
+    });
+  });
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  if (!args.domain) {
+    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal] [--out <file.json>]');
+    process.exit(1);
+  }
+  const result = await runOrchestratedSearch(args);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch(error => {
+    console.error(`[DMF] Error: ${error.message}`);
+    process.exit(1);
+  });
+}

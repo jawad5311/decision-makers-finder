@@ -272,6 +272,99 @@ async function createBrowserTab(state, options) {
   }
 }
 
+function validateLocalCallbackUrl(rawValue) {
+  const value = String(rawValue || '').trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:') return null;
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function notifyOrchestrator(state, eventType, extra = {}) {
+  const callbackOrigin = validateLocalCallbackUrl(state?.orchestrator?.callbackUrl);
+  if (!callbackOrigin || typeof fetch !== 'function') return false;
+  const savedRows = Array.isArray(state.savedRows) && state.savedRows.length
+    ? state.savedRows
+    : buildSavedRows(state);
+  const payload = {
+    event: eventType,
+    jobId: state.orchestrator.jobId,
+    token: state.orchestrator.token,
+    runId: state.runId || null,
+    domain: state.domain || '',
+    phase: state.phase || 'idle',
+    queries: state.queries || [],
+    queriesCompleted: state.queriesCompleted || 0,
+    totalProfilesFound: state.totalProfilesFound || 0,
+    savedRows,
+    csv: exportRowsToText(buildExportRows(state), state.domain),
+    logs: state.logs || [],
+    ...extra
+  };
+  try {
+    await fetch(`${callbackOrigin}/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function createBackgroundSearchWindow(url, { minimized = true } = {}) {
+  if (!chrome.windows?.create) return null;
+  let win = null;
+  if (minimized) {
+    try {
+      win = await chrome.windows.create({ url, type: 'normal', state: 'minimized' });
+    } catch {
+      win = await chrome.windows.create({ url, type: 'normal', focused: false });
+    }
+  } else {
+    win = await chrome.windows.create({ url, type: 'normal', focused: false });
+  }
+  let tab = win?.tabs?.[0] || null;
+  if (!tab && Number.isInteger(win?.id) && typeof chrome.tabs?.query === 'function') {
+    const tabs = await chrome.tabs.query({ windowId: win.id }).catch(() => []);
+    tab = tabs?.[0] || null;
+  }
+  return { windowId: win?.id ?? tab?.windowId ?? null, tab };
+}
+
+async function focusSearchTabForVerification(state, tabId) {
+  let windowId = Number.isInteger(state?.searchWindowId) ? state.searchWindowId : null;
+  if (Number.isInteger(tabId) && typeof chrome.tabs?.update === 'function') {
+    try {
+      const updatedTab = await chrome.tabs.update(tabId, { active: true });
+      if (Number.isInteger(updatedTab?.windowId)) windowId = updatedTab.windowId;
+    } catch {
+      // Ignore if tab no longer exists.
+    }
+  }
+  if (!Number.isInteger(windowId) && Number.isInteger(tabId) && typeof chrome.tabs?.get === 'function') {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (Number.isInteger(tab?.windowId)) windowId = tab.windowId;
+    } catch {
+      // Ignore.
+    }
+  }
+  if (Number.isInteger(windowId) && typeof chrome.windows?.update === 'function') {
+    try {
+      await chrome.windows.update(windowId, { state: 'normal', focused: true });
+    } catch {
+      await chrome.windows.update(windowId, { focused: true }).catch(() => undefined);
+    }
+  }
+}
+
 async function createSearchTabNextToSource(state, url, { active = true } = {}) {
   let windowId = Number.isInteger(state?.sourceWindowId) ? state.sourceWindowId : null;
   let index = null;
@@ -387,6 +480,7 @@ async function finishRun(phase = 'complete', logMessage = '') {
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
   const state = await getRunState();
   const prevSearchTabs = [...new Set([...(state.searchTabIds || []), ...(state.searchTabId != null ? [state.searchTabId] : [])])];
+  const prevSearchWindowId = state.searchWindowId;
   const count = (state.profileLinks || []).length;
   const noun = count === 1 ? 'profile' : 'profiles';
   const defaultMsg = phase === 'complete'
@@ -405,6 +499,7 @@ async function finishRun(phase = 'complete', logMessage = '') {
     waitingNextDelay: false,
     searchTabId: null,
     searchTabIds: [],
+    searchWindowId: null,
     verificationTabs: [],
     finishedAt: Date.now(),
     logs: appendLog(state.logs, level, logMessage || defaultMsg)
@@ -413,6 +508,10 @@ async function finishRun(phase = 'complete', logMessage = '') {
   for (const tabId of prevSearchTabs) {
     await chrome.tabs.remove(tabId).catch(() => undefined);
   }
+  if (Number.isInteger(prevSearchWindowId) && typeof chrome.windows?.remove === 'function') {
+    await chrome.windows.remove(prevSearchWindowId).catch(() => undefined);
+  }
+  await notifyOrchestrator(nextState, 'finished', { phase });
   return nextState;
 }
 
@@ -472,7 +571,19 @@ async function launchNextSearch() {
     }
   }
 
-  const tab = await createSearchTabNextToSource(state, url, { active: true });
+  let tab = null;
+  let searchWindowId = state.searchWindowId ?? null;
+  if (state.backgroundMode) {
+    const bgWin = await createBackgroundSearchWindow(url, { minimized: state.windowState !== 'normal' });
+    tab = bgWin?.tab || null;
+    searchWindowId = bgWin?.windowId ?? null;
+  }
+  if (!tab) {
+    tab = await createSearchTabNextToSource(state, url, { active: !state.backgroundMode });
+    if (state.backgroundMode && Number.isInteger(tab?.windowId)) {
+      searchWindowId = tab.windowId;
+    }
+  }
   const latest = await getRunState();
   if (!latest.running) {
     if (tab?.id != null) await chrome.tabs.remove(tab.id).catch(() => undefined);
@@ -488,6 +599,7 @@ async function launchNextSearch() {
     nextQueryIndex: queryIndex + 1,
     searchTabId: tab?.id ?? null,
     searchTabIds: nextTabIds,
+    searchWindowId,
     searchTabQueries: nextTabQueries,
     logs: appendLog(
       latest.logs,
@@ -506,7 +618,7 @@ async function saveExportText(state) {
 
 async function saveAndCopyExport(state) {
   const text = await saveExportText(state);
-  if (state.sourceTabId != null && chrome.tabs.sendMessage) {
+  if (!state?.backgroundMode && state.sourceTabId != null && chrome.tabs.sendMessage) {
     await chrome.tabs.sendMessage(state.sourceTabId, { type: 'COPY_EXPORT_TEXT', text }).catch(() => undefined);
   }
   return text;
@@ -586,7 +698,7 @@ async function startRun(message, sender) {
     queries: ['decision makers'],
     settingsWindowId: null
   });
-  const rawQueries = Array.isArray(message.queries) ? message.queries : savedSettings.queries;
+  const rawQueries = Array.isArray(message.queries) && message.queries.length ? message.queries : savedSettings.queries;
   const queries = Array.isArray(rawQueries) ? rawQueries.map(value => String(value).trim()).filter(Boolean) : [];
   await chrome.storage.local.set({ [EXPORT_TEXT_KEY]: '' });
   const linkedIn = typeof message.linkedIn === 'boolean'
@@ -597,9 +709,22 @@ async function startRun(message, sender) {
   }
   const current = await getRunState();
   if (current.running) {
-    await openMonitorWindow(current, { focus: true });
+    if (!message.backgroundMode) {
+      await openMonitorWindow(current, { focus: true });
+    }
     return { started: false, error: 'A search is already running.' };
   }
+
+  const backgroundMode = Boolean(message.backgroundMode);
+  const windowState = message.windowState === 'normal' ? 'normal' : 'minimized';
+  const openMonitor = message.openMonitor !== undefined ? Boolean(message.openMonitor) : !backgroundMode;
+  const orchestrator = message.orchestrator && validateLocalCallbackUrl(message.orchestrator.callbackUrl)
+    ? {
+      jobId: String(message.orchestrator.jobId || ''),
+      token: String(message.orchestrator.token || ''),
+      callbackUrl: validateLocalCallbackUrl(message.orchestrator.callbackUrl)
+    }
+    : null;
 
   const sourceWindowId = Number.isInteger(message.sourceWindowId)
     ? message.sourceWindowId
@@ -614,17 +739,23 @@ async function startRun(message, sender) {
     resumeAction: null,
     runId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     phase: 'searching',
+    backgroundMode,
+    windowState,
+    orchestrator,
     waitingNextDelay: false,
     domain,
     queries,
     linkedIn,
-    openLinkedInProfiles: typeof message.openLinkedInProfiles === 'boolean' ? message.openLinkedInProfiles : savedSettings.openLinkedInProfiles === true,
+    openLinkedInProfiles: typeof message.openLinkedInProfiles === 'boolean'
+      ? message.openLinkedInProfiles
+      : (backgroundMode ? false : savedSettings.openLinkedInProfiles === true),
     records: [],
     savedRows: [],
     nextQueryIndex: 0,
     queriesCompleted: 0,
     searchTabId: null,
     searchTabIds: [],
+    searchWindowId: null,
     searchTabQueries: {},
     verificationTabs: [],
     profileLinks: [],
@@ -639,21 +770,25 @@ async function startRun(message, sender) {
     logs: appendLog(
       [],
       'info',
-      `Started search for ${domain}`,
+      `Started ${backgroundMode ? 'background ' : ''}search for ${domain}`,
       `${queries.length} ${queries.length === 1 ? 'query' : 'queries'}${linkedIn ? ' · +linkedin' : ''}`
     )
   };
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
   await setRunState(state);
 
-  // Move focus to the Google search tab/window first, then show the new log window.
+  // Move focus to the Google search tab/window first (or launch in background), then optionally show the log window.
   await launchNextSearch();
   const latestState = await getRunState();
-  const monitorWindowId = await openMonitorWindow(latestState, { focus: true, forceNew: true });
-  if (Number.isInteger(monitorWindowId)) {
-    await setRunState({ ...latestState, monitorWindowId });
+  let monitorWindowId = null;
+  if (openMonitor) {
+    monitorWindowId = await openMonitorWindow(latestState, { focus: true, forceNew: true });
+    if (Number.isInteger(monitorWindowId)) {
+      await setRunState({ ...latestState, monitorWindowId });
+    }
   }
-  return { started: true, monitorWindowId };
+  await notifyOrchestrator(latestState, 'started');
+  return { started: true, monitorWindowId, runId: latestState.runId };
 }
 
 async function acceptGoogleResults(message, sender) {
@@ -673,14 +808,23 @@ async function acceptGoogleResults(message, sender) {
       state.logs,
       'warning',
       `Google verification needed${queryLabel ? ` for "${queryLabel}"` : ''}`,
-      'Show the search tab and complete verification to resume.'
+      state.backgroundMode
+        ? 'Focused the Chrome search window so you can complete verification.'
+        : 'Show the search tab and complete verification to resume.'
     );
-    await setRunState({
+    const waitingState = await setRunState({
       ...state,
       phase: state.paused ? 'paused' : 'waiting-verification',
       pausedFromPhase: state.paused ? 'waiting-verification' : state.pausedFromPhase,
       verificationTabs,
       logs
+    });
+    if (state.backgroundMode) {
+      await focusSearchTabForVerification(waitingState, tabId);
+    }
+    await notifyOrchestrator(waitingState, 'verification-required', {
+      queryLabel,
+      message: 'Google verification/CAPTCHA detected — Chrome window has been focused for completion.'
     });
     return { accepted: true, waitingForVerification: true };
   }
@@ -707,6 +851,7 @@ async function acceptGoogleResults(message, sender) {
   const newUniqueCount = nextProfileLinks.length - prevUniqueCount;
   const nextRecords = [...(state.records || []), ...records];
 
+  const wasWaitingVerification = (state.verificationTabs || []).includes(tabId);
   const remainingVerificationTabs = (state.verificationTabs || []).filter(id => id !== tabId);
 
   const baseState = {
@@ -771,6 +916,14 @@ async function acceptGoogleResults(message, sender) {
     };
     await setRunState(nextState);
     await saveExportText(nextState);
+    if (state.backgroundMode && wasWaitingVerification && state.windowState !== 'normal' && Number.isInteger(state.searchWindowId) && typeof chrome.windows?.update === 'function') {
+      await chrome.windows.update(state.searchWindowId, { state: 'minimized' }).catch(() => undefined);
+    }
+    await notifyOrchestrator(nextState, 'progress', {
+      queryLabel,
+      newUniqueCount,
+      totalSaved: nextProfileLinks.length
+    });
 
     clearTimeout(searchLaunchTimer);
     searchLaunchTimer = setTimeout(() => {
@@ -932,6 +1085,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await openNextProfile(logged);
       return { opened: true };
     }).then(sendResponse);
+    return true;
+  }
+  if (message?.type === 'START_ORCHESTRATED_RUN') {
+    enqueueStateOperation(async () => {
+      const job = message.job || {};
+      const callbackUrl = validateLocalCallbackUrl(job.callbackUrl);
+      if (!callbackUrl || !job.jobId) {
+        return { started: false, error: 'Invalid local orchestrator callback URL.' };
+      }
+      const triggerTabId = sender.tab?.id ?? null;
+      const result = await startRun({
+        domain: job.domain,
+        queries: Array.isArray(job.queries) ? job.queries : undefined,
+        linkedIn: typeof job.linkedIn === 'boolean' ? job.linkedIn : undefined,
+        openLinkedInProfiles: false,
+        backgroundMode: true,
+        windowState: job.windowState === 'normal' ? 'normal' : 'minimized',
+        openMonitor: Boolean(job.openMonitor),
+        orchestrator: {
+          jobId: String(job.jobId),
+          token: String(job.token || ''),
+          callbackUrl
+        }
+      }, sender);
+      if (Number.isInteger(triggerTabId)) {
+        await chrome.tabs.remove(triggerTabId).catch(() => undefined);
+      }
+      if (!result?.started) {
+        await notifyOrchestrator({
+          orchestrator: { jobId: String(job.jobId), token: String(job.token || ''), callbackUrl },
+          domain: cleanDomain(job.domain),
+          phase: 'error',
+          savedRows: [],
+          logs: []
+        }, 'error', { error: result?.error || 'Could not start orchestrated search.' });
+      }
+      return result;
+    }).then(sendResponse).catch(error => sendResponse({ started: false, error: String(error) }));
     return true;
   }
   if (message?.type === 'START_SEARCH_RUN') {
