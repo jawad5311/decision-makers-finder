@@ -625,3 +625,27 @@ test('bridge poll alarm claims pending job from localhost /next-job and starts o
   assert.ok(startedEvt);
   assert.equal(startedEvt.jobId, 'job-poll-1');
 });
+
+test('orchestrated run with rawQueries=true searches Google directly without prepending domain or duplicating linkedin', async () => {
+  const h = harness({ withRuntimeGetUrl: true, withFetch: true });
+
+  const started = await h.message({
+    type: 'START_ORCHESTRATED_RUN',
+    job: {
+      jobId: 'job-raw-1',
+      token: 'tok-raw',
+      callbackUrl: 'http://127.0.0.1:47832',
+      domain: 'keepingitrealpod.com',
+      queries: ['"Zana Hajdini" Producer linkedin'],
+      rawQueries: true,
+      linkedIn: true,
+      windowState: 'focused'
+    }
+  }, 7, 1);
+
+  assert.equal(started.started, true);
+  assert.equal(h.createdWindows.length, 1);
+  const openedUrl = h.createdWindows[0].url;
+  assert.match(openedUrl, /q=%22Zana%20Hajdini%22%20Producer%20linkedin#dmf-run=/);
+  assert.equal(openedUrl.includes('keepingitrealpod.com'), false);
+});

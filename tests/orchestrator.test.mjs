@@ -45,11 +45,13 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--profile-directory', 'Default',
     '--profile-email', 'jawad@ytgrowthexpert.com',
     '--port', '48000',
+    '--raw-queries',
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
   assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
+  assert.equal(args.rawQueries, true);
   assert.equal(args.linkedIn, true);
   assert.equal(args.windowState, 'focused');
   assert.equal(args.profileDirectory, 'Default');

@@ -30,11 +30,15 @@ function cleanDomain(value) {
   return String(value || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0].trim();
 }
 
-function buildSearchUrl(domain, query, linkedIn = false) {
-  const cleanHost = cleanDomain(domain);
+function buildSearchUrl(domain, query, linkedIn = false, rawQueries = false) {
   const cleanQuery = String(query || '').trim();
-  if (!cleanHost || !cleanQuery || !/^[a-z0-9.-]+$/i.test(cleanHost)) return null;
-  const suffix = linkedIn ? ' linkedin' : '';
+  if (!cleanQuery) return null;
+  const suffix = linkedIn && !/\blinkedin\b/i.test(cleanQuery) ? ' linkedin' : '';
+  if (rawQueries) {
+    return `https://www.google.com/search?q=${encodeURIComponent(`${cleanQuery}${suffix}`)}`;
+  }
+  const cleanHost = cleanDomain(domain);
+  if (!cleanHost || !/^[a-z0-9.-]+$/i.test(cleanHost)) return null;
   return `https://www.google.com/search?q=${encodeURIComponent(`${cleanHost} ${cleanQuery}${suffix}`)}`;
 }
 
@@ -517,11 +521,16 @@ async function finishRun(phase = 'complete', logMessage = '') {
   return nextState;
 }
 
-function buildSearchQueryText(domain, query, linkedIn = false) {
-  const cleanHost = cleanDomain(domain);
+function buildSearchQueryText(domain, query, linkedIn = false, rawQueries = false) {
   const cleanQuery = String(query || '').trim();
-  if (!cleanHost || !cleanQuery) return '';
-  return `${cleanHost} ${cleanQuery}${linkedIn ? ' linkedin' : ''}`;
+  if (!cleanQuery) return '';
+  const suffix = linkedIn && !/\blinkedin\b/i.test(cleanQuery) ? ' linkedin' : '';
+  if (rawQueries) {
+    return `${cleanQuery}${suffix}`;
+  }
+  const cleanHost = cleanDomain(domain);
+  if (!cleanHost) return '';
+  return `${cleanHost} ${cleanQuery}${suffix}`;
 }
 
 async function launchNextSearch() {
@@ -529,8 +538,8 @@ async function launchNextSearch() {
   if (!state.running || state.nextQueryIndex >= state.queries.length) return;
   const queryIndex = state.nextQueryIndex;
   const queryText = state.queries[queryIndex];
-  const fullQueryText = buildSearchQueryText(state.domain, queryText, state.linkedIn);
-  const url = `${buildSearchUrl(state.domain, queryText, state.linkedIn)}#dmf-run=${encodeURIComponent(state.runId)}&dmf-query=${queryIndex}`;
+  const fullQueryText = buildSearchQueryText(state.domain, queryText, state.linkedIn, state.rawQueries);
+  const url = `${buildSearchUrl(state.domain, queryText, state.linkedIn, state.rawQueries)}#dmf-run=${encodeURIComponent(state.runId)}&dmf-query=${queryIndex}`;
 
   if (Number.isInteger(state.searchTabId)) {
     const tabId = state.searchTabId;
@@ -719,7 +728,8 @@ async function startRun(message, sender) {
   const linkedIn = typeof message.linkedIn === 'boolean'
     ? message.linkedIn
     : savedSettings.linkedIn === true;
-  if (!domain || !queries.length || !buildSearchUrl(domain, queries[0], linkedIn)) {
+  const rawQueries = Boolean(message.rawQueries);
+  if (!domain || !queries.length || !buildSearchUrl(domain, queries[0], linkedIn, rawQueries)) {
     return { started: false, error: 'A valid domain and at least one query are required.' };
   }
   const current = await getRunState();
@@ -762,6 +772,7 @@ async function startRun(message, sender) {
     waitingNextDelay: false,
     domain,
     queries,
+    rawQueries,
     linkedIn,
     openLinkedInProfiles: typeof message.openLinkedInProfiles === 'boolean'
       ? message.openLinkedInProfiles
@@ -1024,7 +1035,7 @@ async function resumeRun() {
         if ((resumedState.queriesCompleted || 0) < (resumedState.nextQueryIndex || 0)) {
           const retryIndex = Math.max(0, (resumedState.nextQueryIndex || 1) - 1);
           const retryQuery = resumedState.queries[retryIndex];
-          const retryUrl = `${buildSearchUrl(resumedState.domain, retryQuery, resumedState.linkedIn)}#dmf-run=${encodeURIComponent(resumedState.runId)}&dmf-query=${retryIndex}`;
+          const retryUrl = `${buildSearchUrl(resumedState.domain, retryQuery, resumedState.linkedIn, resumedState.rawQueries)}#dmf-run=${encodeURIComponent(resumedState.runId)}&dmf-query=${retryIndex}`;
           try {
             const currentTab = await chrome.tabs.get?.(activeTabId);
             if (currentTab?.url === retryUrl && typeof chrome.tabs.reload === 'function') {
@@ -1069,7 +1080,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const pageUrl = new URL(message.url || 'https://invalid.example');
       const marker = new URLSearchParams(pageUrl.hash.slice(1));
       const queryIndex = state.searchTabQueries?.[tabId];
-      const expectedUrl = Number.isInteger(queryIndex) ? new URL(buildSearchUrl(state.domain, state.queries[queryIndex], state.linkedIn)) : null;
+      const expectedUrl = Number.isInteger(queryIndex) ? new URL(buildSearchUrl(state.domain, state.queries[queryIndex], state.linkedIn, state.rawQueries)) : null;
       const isTrackedTab = tabId != null && (state.searchTabId === tabId || (state.searchTabIds || []).includes(tabId));
       const isGoogleHost = /(^|\.)google\./i.test(pageUrl.hostname);
       const exactMarkerMatch = Boolean(state.runId) &&
@@ -1368,6 +1379,7 @@ async function startOrchestratedJob(job, sender = {}) {
     domain: safeJob.domain,
     queries: Array.isArray(safeJob.queries) ? safeJob.queries : undefined,
     extraQueries: Array.isArray(safeJob.extraQueries) ? safeJob.extraQueries : undefined,
+    rawQueries: Boolean(safeJob.rawQueries),
     linkedIn: typeof safeJob.linkedIn === 'boolean' ? safeJob.linkedIn : undefined,
     openLinkedInProfiles: false,
     backgroundMode: true,

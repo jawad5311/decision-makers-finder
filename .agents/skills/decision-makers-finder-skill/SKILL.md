@@ -97,10 +97,12 @@ Run this step **only** when fewer than 3 confirmed priority-designation matches 
    - If fewer than 3 confirmed priority-designation matches are found after checking all relevant pages, also collect other people involved with the business from the website (roles outside the priority list or unconfirmed matches) to show in the separate **Unconfirmed profiles** section.
 
 - A website LinkedIn URL matching a supplied URL confirms the company link.
-- A website person matching the priority list whose LinkedIn URL is not linked on the page must be searched via a quick Google search HTTP request using `<person name> <company name> LinkedIn` (and designation/company domain when helpful). Match and shortlist the result only when identity, target company, and qualifying designation align.
-- A priority-list person found on the official website but absent from the input list is a discovered contact. Grab their LinkedIn URL directly from the team/profile page first; if none is linked on the page, search Google for a matching LinkedIn URL. If no LinkedIn URL is found, include the person in **Unconfirmed profiles** using the website page URL and mark them as website-discovered and unconfirmed.
+- For **every** relevant team member discovered on the official company website whose LinkedIn URL is not linked on the page (including priority Tier 1–8 roles and key operational/podcast roles such as `Producer`, `Show Manager`, or `Host` when fewer than 3 Tier 1–8 matches exist), run a **real Google search** using `"<person name>" <title> linkedin` (and `"<person name>" "<company name>" linkedin` as fallback) — using `orchestrator/run-search.mjs --domain <domain> --raw-queries --query '"<person name>" <title> linkedin'` in real Chrome whenever available rather than relying solely on summary web search (which often omits LinkedIn `/in/` URLs).
+- Evaluate the returned Google LinkedIn results against the target company/podcast:
+  - If a matching LinkedIn profile (`linkedin.com/in/...`) is confirmed for the target company, **shortlist** the person in **Confirmed ranked matches** (Tier 1–8 for priority designations; or ranked after Tier 1–8 with Tier `—` as a confirmed secondary/relevant contact when fewer than 3 Tier 1–8 matches exist, with `Relevancy` set to `Decision Maker` or `Relevant` as appropriate and `Verification` set to `Verified by Google search`) so the contact is saved to the Google Sheet.
+  - If no matching LinkedIn profile is confirmed after searching Google, include the person in **Unconfirmed profiles** with `LinkedIn URL` set to `Not found` (never put a company website URL in the `LinkedIn URL` column — put the website bio/about page URL in **Link analysis** only).
 - Do not treat generic mentions, event attendance, clients, candidates, authorship, or search-result appearance as employment evidence.
-- A website contact with a company connection but no confirmed LinkedIn match belongs in **Unconfirmed profiles**, not rejected.
+- A website contact with a company connection but no confirmed LinkedIn match belongs in **Unconfirmed profiles** with `LinkedIn URL = Not found`, not rejected.
 
 ## Role priority and sorting
 
@@ -116,6 +118,9 @@ After filtering and verification, select up to 3 or 4 confirmed contacts whose c
 8. CEO, Chief Executive Officer, or President
 
 Treat harmless capitalization, punctuation, and common abbreviations as equivalent. Match title meaning rather than a keyword alone. If a person has multiple supplied or verified titles, use the highest-priority relevant current title. Do not promote an unrelated or junior role into a higher tier merely because it contains the word marketing.
+
+### Title formatting
+Always write **Relevant title** as a **short, natural, single role title** (typically **1–2 words**, e.g., `Host`, `Podcast Host`, `Owner`, `Founder`, `CEO`, `CMO`, `Producer`, `Marketing Director`, `Marketing Manager`, `Head of Marketing`). **Never** combine or slash multiple titles together (for example, do not write `Podcast Host & Producer / Owner` or `Founder / CEO`). Choose the single title that best and most naturally represents the person's primary role.
 
 ## Output eligibility
 
@@ -161,7 +166,7 @@ After the confirmed table, include **Unconfirmed profiles** when applicable (cov
 For unconfirmed rows:
 - Use `—` for **Rank** and **Tier** when unranked or outside the priority list.
 - Include the **Person** name (from supplied data, website, search, or parsed from the LinkedIn URL slug), or `Name unavailable` only if unparseable.
-- Include the **LinkedIn URL** when available (or the discovered website page URL / `Not found` if absent).
+- Include the **LinkedIn URL** ONLY when a verified `linkedin.com/in/...` profile URL is available; otherwise write `Not found` (never place a company website URL in the **LinkedIn URL** column — record website page URLs in **Link analysis** only).
 - Include the **Relevant title** when available, or `Title unavailable`.
 - Include **Relevancy** (`Decision Maker` or `Relevant`).
 - Use `Unconfirmed` (or `Unknown - cannot verify`) for **Verification**.
@@ -197,3 +202,4 @@ Target company: Example Media Ltd
 7. Confirm every link analysis states the evidence used and avoids speculation.
 8. Confirm duplicate URLs were merged and no title, company, LinkedIn URL, or search result was invented.
 9. Confirm every retained row evaluates **Relevancy** as either `Decision Maker` or `Relevant`.
+10. Confirm every **Relevant title** is a concise, natural single title (1–2 words, never slashed/combined titles) and every **LinkedIn URL** is either a verified `linkedin.com/in/...` URL or `Not found` (never a company website URL).

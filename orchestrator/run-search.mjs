@@ -356,6 +356,7 @@ export function parseCliArgs(argv) {
     domain: '',
     queries: [],
     extraQueries: [],
+    rawQueries: false,
     queriesFile: '',
     linkedIn: undefined,
     windowState: 'minimized',
@@ -386,6 +387,8 @@ export function parseCliArgs(argv) {
     } else if (arg === '--extra-queries') {
       const raw = next() || '';
       args.extraQueries.push(...raw.split(';;').map(v => v.trim()).filter(Boolean));
+    } else if (arg === '--raw-queries') {
+      args.rawQueries = true;
     } else if (arg === '--queries-file') {
       args.queriesFile = next() || '';
     } else if (arg === '--linkedin') {
@@ -476,6 +479,7 @@ export async function runOrchestratedSearch(options) {
         domain,
         queries: Array.isArray(options.queries) && options.queries.length ? options.queries : undefined,
         extraQueries: Array.isArray(options.extraQueries) && options.extraQueries.length ? options.extraQueries : undefined,
+        rawQueries: Boolean(options.rawQueries) || undefined,
         linkedIn: typeof options.linkedIn === 'boolean' ? options.linkedIn : undefined,
         windowState: normalizedWindowState,
         openMonitor: Boolean(options.openMonitor)
@@ -657,7 +661,7 @@ export async function runOrchestratedSearch(options) {
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.domain) {
-    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--profile-email <email>] [--port <port>] [--out <file.json>]');
+    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--raw-queries] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--profile-email <email>] [--port <port>] [--out <file.json>]');
     process.exit(1);
   }
   const result = await runOrchestratedSearch(args);

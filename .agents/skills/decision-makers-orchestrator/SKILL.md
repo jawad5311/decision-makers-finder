@@ -47,6 +47,7 @@ node orchestrator/run-search.mjs --domain <domain>
 
 Optional flags when requested by the user:
 - `--extra-query "<query>"` (repeatable) or `--extra-queries "<q1>;;<q2>"` — append extra queries to the extension's saved Settings queries for this run only (deduplicated case-insensitively without replacing Settings).
+- `--raw-queries` — search Google using the exact `--query` / `--queries` strings without prepending `<domain>` (used for follow-up person + title LinkedIn lookups such as `'"Zana Hajdini" Producer linkedin'`).
 - `--query "<query>"` (repeatable) or `--queries "<q1>;;<q2>"` or `--queries-file <path>` — override the extension's saved Settings queries.
 - `--linkedin true|false` — override the extension's LinkedIn query toggle.
 - `--window-state focused|normal|minimized` — `minimized` (default) runs silently in the background; `normal` keeps the search window visible but unfocused; `focused` keeps the Chrome search window visible and focused (useful during testing).
@@ -75,8 +76,8 @@ Load and strictly follow `decision-makers-finder-skill` (`.agents/skills/decisio
 
 1. **Provided data first:** Classify all collected rows using `heading`, `title`, and `description`. Confirm Tier 1–8 target-company matches and reject/omit explicit other-company profiles. Stop immediately once **3 to 4** Tier 1–8 matches are confirmed.
 2. **Search verification for remaining uncertain supplied profiles:** Only if fewer than 3 confirmed matches exist, verify remaining unknown supplied profiles individually using their LinkedIn URL and person name (from `heading`/snippet or parsed from the LinkedIn URL slug). Stop immediately once 3 to 4 Tier 1–8 matches are confirmed.
-3. **Dynamic company website & sitemap exploration:** Only if still fewer than 3 confirmed matches exist after Steps 1 and 2, dynamically explore the official company website and sitemap (no hardcoded paths) to locate team/leadership pages and extract names, designations, and LinkedIn profile URLs.
-4. Omit all rejected/unrelated profiles. Keep **Confirmed ranked matches** sorted strictly by Tiers 1–8, and place any company-linked non-priority or unresolved profiles (when fewer than 3 confirmed matches exist) in **Unconfirmed profiles** using the exact same table columns.
+3. **Dynamic company website & sitemap exploration + real Google person lookup:** Only if still fewer than 3 confirmed matches exist after Steps 1 and 2, dynamically explore the official company website and sitemap (no hardcoded paths) to locate team/leadership pages and extract names, designations, and LinkedIn profile URLs. For any relevant website-discovered person whose LinkedIn URL is not linked on the website, run a follow-up real Chrome Google search using `node orchestrator/run-search.mjs --domain <domain> --raw-queries --query '"<Person Name>" <Title> linkedin'` (using the same `--window-state`), evaluate the returned LinkedIn results against the target company, and shortlist verified matches in **Confirmed ranked matches** so Step 3 saves them to the Google Sheet.
+4. Omit all rejected/unrelated profiles. Always use concise, natural 1–2 word single titles (e.g., `Podcast Host`, `Owner`, `Producer`, `Marketing Director` — never combined/slashed titles) and never put a company website URL in `linkedinUrl` (use a verified `linkedin.com/in/...` URL or `Not found`). Keep **Confirmed ranked matches** sorted strictly by Tiers 1–8 (followed by any verified secondary relevant contacts when fewer than 3 Tier 1–8 matches exist), and place remaining unresolved profiles in **Unconfirmed profiles** using the exact same table columns.
 
 ## Step 3: Update Google Sheet (`google-sheets-sync-skill`)
 
