@@ -5,7 +5,7 @@ description: Evaluate LinkedIn profile records by confirming supplied company li
 
 # Decision Makers Finder
 
-Evaluate supplied LinkedIn profile records against a target company through this sequence. First prioritize contacts whose current titles match the designation list below. Research the supplied data, official company website, Google, and LinkedIn connector as needed. The confirmed output may contain only contacts whose titles match that designation list. After the confirmed list, show other people connected to the company only in a clearly labeled **Company-linked, outside priority list / unconfirmed** section. Include them when their role is outside the designation list or when their identity, current employment, or supplied profile match is not fully confirmed. Extract contacts from public Team, About, Leadership, department, contact, author, and staff pages, including pagination and linked staff profiles. Match website contacts to supplied LinkedIn URLs, names, and roles. If a website contact has no LinkedIn URL, search Google using the exact name, designation, target company, and company domain to locate a matching profile. Reject contacts confirmed unrelated and put unresolved contacts at the end. Keep confirmed matches ordered by the role priority below.
+Evaluate supplied LinkedIn profile records against a target company through this sequence. First prioritize contacts whose current titles match the designation list below. Research the supplied data, official company website, Google, and LinkedIn connector as needed. The confirmed output may contain only contacts whose titles match that designation list. After the confirmed list, show other people connected to the company or unresolved contacts only in a clearly labeled **Unconfirmed profiles** section using the same table format as confirmed matches. Include them when their role is outside the designation list or when their identity, current employment, or supplied profile match is not fully confirmed. Extract contacts from public Team, About, Leadership, department, contact, author, and staff pages, including pagination and linked staff profiles. Match website contacts to supplied LinkedIn URLs, names, and roles. If a website contact has no LinkedIn URL, search Google using the exact name, designation, target company, and company domain to locate a matching profile. Reject contacts confirmed unrelated and omit them from the final output. Keep confirmed matches ordered by the role priority below.
 
 ## Inputs
 
@@ -28,13 +28,13 @@ When fewer than 3 to 4 confirmed matches from the primary designation list exist
 3. **Prioritize the designation list first:**
    - First note people whose designations match the 8-tier primary designation list, capturing their exact name, designation, page URL, LinkedIn URL (if present), and the wording that establishes the company connection.
    - If 3 to 4 contacts matching the primary designation list are confirmed (combining supplied matches and website matches), **stop** website/further verification and skip all non-matching contacts.
-   - If fewer than 3 confirmed priority-designation matches are found, also collect other people involved with the business from the website (roles outside the priority list or unconfirmed matches) to show in the separate **Company-linked, outside priority list / unconfirmed** section.
+   - If fewer than 3 confirmed priority-designation matches are found, also collect other people involved with the business from the website (roles outside the priority list or unconfirmed matches) to show in the separate **Unconfirmed profiles** section.
 
 - A website LinkedIn URL matching a supplied URL confirms the company link.
 - A website person matching the priority list without a LinkedIn URL must be searched on Google using the exact name, designation, company name, and company domain. Match the result only when the identity and company evidence align.
 - A priority-list person found on the official website but absent from the input list is a discovered contact. Search Google for a matching LinkedIn URL; if none is found, include the person using the website page URL and mark them as website-discovered and unconfirmed.
 - Do not treat generic mentions, event attendance, clients, candidates, authorship, or search-result appearance as employment evidence.
-- A website contact with a company connection but no confirmed LinkedIn match belongs in **Company-linked, outside priority list / unconfirmed**, not Excluded.
+- A website contact with a company connection but no confirmed LinkedIn match belongs in **Unconfirmed profiles**, not rejected.
 
 ## Initial company-status decision
 
@@ -54,7 +54,7 @@ Mark a profile **Rejected - other company** when the supplied title or descripti
 
 - Reject the profile.
 - Do not send it to the LinkedIn connector.
-- Include it only in the excluded-results section when useful, with the other company and evidence stated.
+- Omit it from the final output (do not display excluded profiles).
 
 ### Unknown profile
 
@@ -68,7 +68,7 @@ Do not use the connector to override an explicit other-company result unless the
 
 ## LinkedIn connector verification
 
-For each Unknown profile, call the LinkedIn people-search connector separately using the available person name plus the target company and, when useful, the supplied title or location. The connector requires at least a first name or last name. Do not invent a name; if no reliable name can be extracted, mark the record **Unknown - cannot verify** and place it in **Still unclear after LinkedIn review**.
+For each Unknown profile, call the LinkedIn people-search connector separately using the available person name plus the target company and, when useful, the supplied title or location. The connector requires at least a first name or last name. Do not invent a name; if no reliable name can be extracted, mark the record **Unknown - cannot verify** and include it in **Unconfirmed profiles**.
 
 For each connector result, compare:
 
@@ -83,7 +83,7 @@ Assign one result:
 - **Rejected - LinkedIn mismatch** - the connector points to another company or does not support the target-company connection.
 - **Unknown - not found** - no sufficiently matching LinkedIn result is returned.
 
-Keep Confirmed, website-confirmed, and Verified by LinkedIn profiles in the recommended output. Include website- or Google-discovered contacts when their identity and company link are supported. Exclude connector-rejected profiles. Put unresolved website, Google, or connector results in a final **Company-linked, unconfirmed** or **Still unclear after review** section. Do not claim that a result proves more than the returned data supports. Record the source evidence in the link analysis.
+Keep Confirmed, website-confirmed, and Verified by LinkedIn profiles in the confirmed output. Include website- or Google-discovered contacts when their identity and company link are supported. Exclude connector-rejected profiles and omit them from the output. Put unresolved website, Google, or connector results in **Unconfirmed profiles** using the same table format as confirmed matches. Do not claim that a result proves more than the returned data supports. Record the source evidence in the link analysis.
 
 ## Role priority and sorting
 
@@ -102,7 +102,7 @@ Treat harmless capitalization, punctuation, and common abbreviations as equivale
 
 ## Output eligibility
 
-Only the primary designation list may appear in the confirmed ranked table. Do not promote a generic Vice President, Chief Customer Officer, COO, Associate Vice President, or other related role into the confirmed table unless it also matches a listed designation. Place those people after the confirmed table under **Company-linked, outside priority list / unconfirmed**, even when the company connection is confirmed, and state the person’s role, evidence, and the reason the contact is not a confirmed designation match.
+Only the primary designation list may appear in the confirmed ranked table. Do not promote a generic Vice President, Chief Customer Officer, COO, Associate Vice President, or other related role into the confirmed table unless it also matches a listed designation. Place those people after the confirmed table under **Unconfirmed profiles**, even when the company connection is confirmed, and state the person’s role, evidence, and the reason the contact is not a confirmed designation match.
 
 ## Name and evidence handling
 
@@ -112,18 +112,29 @@ Do not invent names, titles, company affiliations, employment dates, or connecto
 
 ## Output
 
-Return confirmed retained profiles in the eight-tier order using this table:
+Show **only** confirmed matches and unconfirmed profiles. **Do not** show an **Excluded profiles** section in the output—omit all rejected/unrelated profiles (`Rejected - other company`, `Rejected - LinkedIn mismatch`).
+
+Return confirmed retained profiles in the eight-tier order under **Confirmed ranked matches** using this table:
 
 | Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
 |---:|---:|---|---|---|---|---|
 
-For **Verification**, use \`Confirmed from supplied data\` or \`Verified by LinkedIn\`.
+For **Verification**, use `Confirmed from supplied data` or `Verified by LinkedIn`.
 
 For **Link analysis**, briefly state the exact supplied wording or connector evidence that connects the person to the target company. For connector-verified records, identify that the supplied record was Unknown and summarize the matching company/title/URL evidence returned by the connector.
 
-Before **Excluded profiles**, include **Company-linked, unconfirmed** when applicable. Use the same table columns, put `Unconfirmed` for Verification, and explain the website, Google, or connector evidence and the remaining limitation. Also include **Still unclear after review** when applicable for contacts whose company connection could not be established. These profiles must not be presented as confirmed matches.
+After the confirmed table, include **Unconfirmed profiles** when applicable (covering company-linked contacts outside the priority designation list, website-discovered contacts without a confirmed LinkedIn match, and contacts whose company connection remains unclear after review). Format **Unconfirmed profiles** using the **exact same table columns** as **Confirmed ranked matches**:
 
-After the recommended tables, include **Excluded profiles** when exclusions exist. Each excluded row should include the profile URL, person name if available, status, and a one-line reason. Use statuses such as \`Rejected - other company\`, \`Rejected - LinkedIn mismatch\`, or \`Unknown - not found\`.
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|
+
+For unconfirmed rows:
+- Use `—` for **Rank** and **Tier** when unranked or outside the priority list.
+- Include the **Person** name when available, or `Name unavailable`.
+- Include the **LinkedIn URL** when available (or the discovered website page URL / `Not found` if absent).
+- Include the **Relevant title** when available, or `Title unavailable`.
+- Use `Unconfirmed` (or `Unknown - cannot verify`) for **Verification**.
+- In **Link analysis**, state the supplied, website, Google, or connector evidence and the remaining limitation (or explain why the contact is outside the priority list). Never present unconfirmed profiles as confirmed matches.
 
 If a profile could not be verified because no reliable name was available, state that explicitly rather than guessing.
 
@@ -131,29 +142,32 @@ If a profile could not be verified because no reliable name was available, state
 
 Target company: Example Media Ltd
 
+**Confirmed ranked matches**
+
 | Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
 |---:|---:|---|---|---|---|---|
 | 1 | 1 | Jane Smith | https://www.linkedin.com/in/jane-smith/ | CMO | Confirmed from supplied data | The supplied description says 'CMO at Example Media Ltd,' directly linking Jane Smith to the target company. |
 | 2 | 4 | Omar Khan | https://www.linkedin.com/in/omar-khan/ | Head of Marketing | Verified by LinkedIn | The supplied record was Unknown because the Google description was incomplete. LinkedIn returned Omar Khan as Head of Marketing at Example Media Ltd and matched the supplied profile URL. |
 | 3 | 7 | Sara Lee | https://www.linkedin.com/in/sara-lee/ | Founder | Confirmed from supplied data | The supplied title says 'Founder, Example Media,' which is a clear company link. |
 
-**Excluded profiles**
+**Unconfirmed profiles**
 
-| Person | LinkedIn URL | Status | Reason |
-|---|---|---|---|
-| Mark Brown | https://www.linkedin.com/in/mark-brown/ | Rejected - other company | The supplied description says 'CEO at Beta Systems,' not Example Media Ltd. |
-| Ali Raza | https://www.linkedin.com/in/ali-raza/ | Rejected - LinkedIn mismatch | The supplied record was Unknown, but the LinkedIn result did not connect Ali Raza to Example Media Ltd. |
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|
+| — | — | David Patel | https://www.linkedin.com/in/david-patel/ | Chief Operating Officer | Unconfirmed | Listed on the official company website as COO at Example Media Ltd; outside the eight-tier priority designation list. |
+| — | — | Name unavailable | https://www.linkedin.com/in/alex-reed/ | Title unavailable | Unknown - cannot verify | Supplied title and description were empty and no reliable name or company match could be verified. |
 
 ## Quality checks
 
 1. Confirm every recommended supplied URL came from the input, and label website-discovered URLs as discovered rather than supplied.
-2. If fewer than 3 or more than 4 confirmed supplied matches existed, confirm the actual official company team/about/leadership page(s) were located (directly or via Google) and inspected—including pagination and linked staff profiles—rather than relying only on search summaries. If 3 or 4 priority-designation matches are confirmed, confirm that non-matching contacts and further verification were skipped; otherwise, confirm other company-linked people were included in the separate **Company-linked, outside priority list / unconfirmed** section.
+2. If fewer than 3 or more than 4 confirmed supplied matches existed, confirm the actual official company team/about/leadership page(s) were located (directly or via Google) and inspected—including pagination and linked staff profiles—rather than relying only on search summaries. If 3 or 4 priority-designation matches are confirmed, confirm that non-matching contacts and further verification were skipped; otherwise, confirm other company-linked people were included in the separate **Unconfirmed profiles** section.
 3. Confirm confirmed target-company profiles were not sent to the connector.
-4. Confirm explicit other-company profiles were rejected without connector verification.
+4. Confirm explicit other-company profiles were rejected without connector verification and omitted from the final output.
 5. Confirm every uncertain website, Google, or Unknown contact was processed individually and its evidence was recorded.
-6. Confirm supplied-data, website-confirmed, and connector-verified matches are sorted strictly by Tier 1 through Tier 8, preserving input order within ties, and unresolved contacts appear afterward.
-7. Confirm every link analysis states the evidence used and avoids speculation.
-8. Confirm duplicate URLs were merged and no name, title, company, or connector result was invented.
+6. Confirm supplied-data, website-confirmed, and connector-verified matches are sorted strictly by Tier 1 through Tier 8, preserving input order within ties, and unconfirmed contacts appear afterward in the same table format.
+7. Confirm no Excluded profiles section appears in the output.
+8. Confirm every link analysis states the evidence used and avoids speculation.
+9. Confirm duplicate URLs were merged and no name, title, company, or connector result was invented.
 
 
 
