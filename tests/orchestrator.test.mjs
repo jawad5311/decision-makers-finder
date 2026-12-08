@@ -7,7 +7,8 @@ import path from 'node:path';
 import {
   normalizeDomain,
   buildBridgeHtml,
-  parseCliArgs
+  parseCliArgs,
+  findChromeProfileWithExtension
 } from '../orchestrator/run-search.mjs';
 
 import {
@@ -36,19 +37,42 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
     '--extra-query', 'podcast host',
     '--extra-queries', 'executive producer;;podcast host',
     '--linkedin', 'true',
-    '--window-state', 'normal',
+    '--window-state', 'focused',
+    '--profile-directory', 'Default',
     '--open-monitor'
   ]);
   assert.equal(args.domain, 'https://www.harringtonstarr.com');
   assert.deepEqual(args.queries, ['CMO', 'Founder', 'Head of Marketing']);
   assert.deepEqual(args.extraQueries, ['podcast host', 'executive producer', 'podcast host']);
   assert.equal(args.linkedIn, true);
-  assert.equal(args.windowState, 'normal');
+  assert.equal(args.windowState, 'focused');
+  assert.equal(args.profileDirectory, 'Default');
   assert.equal(args.openMonitor, true);
 
   const html = buildBridgeHtml({ jobId: 'j1', domain: 'a.com', note: '</script><img src=x>' });
   assert.match(html, /meta name="dmf-orchestrator-bridge" content="1"/);
   assert.equal(html.includes('</script><img'), false);
+});
+
+test('findChromeProfileWithExtension locates the Chrome profile containing the unpacked extension', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-profile-test-'));
+  const extDir = path.join(tmpDir, 'my-ext');
+  fs.mkdirSync(path.join(tmpDir, 'Default'), { recursive: true });
+  fs.mkdirSync(path.join(tmpDir, 'Profile 3'), { recursive: true });
+
+  fs.writeFileSync(
+    path.join(tmpDir, 'Default', 'Secure Preferences'),
+    JSON.stringify({ extensions: { settings: { abcdef: { path: extDir } } } })
+  );
+  fs.writeFileSync(
+    path.join(tmpDir, 'Profile 3', 'Secure Preferences'),
+    JSON.stringify({ extensions: { settings: { other: { path: path.join(tmpDir, 'other-ext') } } } })
+  );
+
+  assert.equal(findChromeProfileWithExtension('', { userDataDir: tmpDir, extensionDir: extDir }), 'Default');
+  assert.equal(findChromeProfileWithExtension('Profile 3', { userDataDir: tmpDir, extensionDir: extDir }), 'Profile 3');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 test('parseGoogleSheetUrl handles comments, spreadsheet IDs, gid hash/query, and rejects invalid URLs', () => {

@@ -48,7 +48,8 @@ Optional flags when requested by the user:
 - `--extra-query "<query>"` (repeatable) or `--extra-queries "<q1>;;<q2>"` — append extra queries to the extension's saved Settings queries for this run only (deduplicated case-insensitively without replacing Settings).
 - `--query "<query>"` (repeatable) or `--queries "<q1>;;<q2>"` or `--queries-file <path>` — override the extension's saved Settings queries.
 - `--linkedin true|false` — override the extension's LinkedIn query toggle.
-- `--window-state normal` — keep the background search window unfocused instead of minimized.
+- `--window-state focused|normal|minimized` — `minimized` (default) runs silently in the background; `normal` keeps the search window visible but unfocused; `focused` keeps the Chrome search window visible and focused (useful during testing).
+- `--profile-directory <name>` — target a specific Chrome profile (normally auto-detected from the Chrome profile where the Decision Makers Finder extension is installed).
 - `--open-monitor` — also open the extension Log Window.
 
 ### Podcast detection rule

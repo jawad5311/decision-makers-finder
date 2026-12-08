@@ -318,7 +318,7 @@ async function notifyOrchestrator(state, eventType, extra = {}) {
   }
 }
 
-async function createBackgroundSearchWindow(url, { minimized = true } = {}) {
+async function createBackgroundSearchWindow(url, { minimized = true, focused = false } = {}) {
   if (!chrome.windows?.create) return null;
   let win = null;
   if (minimized) {
@@ -328,7 +328,7 @@ async function createBackgroundSearchWindow(url, { minimized = true } = {}) {
       win = await chrome.windows.create({ url, type: 'normal', focused: false });
     }
   } else {
-    win = await chrome.windows.create({ url, type: 'normal', focused: false });
+    win = await chrome.windows.create({ url, type: 'normal', focused: Boolean(focused) });
   }
   let tab = win?.tabs?.[0] || null;
   if (!tab && Number.isInteger(win?.id) && typeof chrome.tabs?.query === 'function') {
@@ -574,7 +574,10 @@ async function launchNextSearch() {
   let tab = null;
   let searchWindowId = state.searchWindowId ?? null;
   if (state.backgroundMode) {
-    const bgWin = await createBackgroundSearchWindow(url, { minimized: state.windowState !== 'normal' });
+    const bgWin = await createBackgroundSearchWindow(url, {
+      minimized: state.windowState === 'minimized',
+      focused: state.windowState === 'focused'
+    });
     tab = bgWin?.tab || null;
     searchWindowId = bgWin?.windowId ?? null;
   }
@@ -726,7 +729,9 @@ async function startRun(message, sender) {
   }
 
   const backgroundMode = Boolean(message.backgroundMode);
-  const windowState = message.windowState === 'normal' ? 'normal' : 'minimized';
+  const windowState = message.windowState === 'focused'
+    ? 'focused'
+    : (message.windowState === 'normal' ? 'normal' : 'minimized');
   const openMonitor = message.openMonitor !== undefined ? Boolean(message.openMonitor) : !backgroundMode;
   const orchestrator = message.orchestrator && validateLocalCallbackUrl(message.orchestrator.callbackUrl)
     ? {
@@ -926,7 +931,7 @@ async function acceptGoogleResults(message, sender) {
     };
     await setRunState(nextState);
     await saveExportText(nextState);
-    if (state.backgroundMode && wasWaitingVerification && state.windowState !== 'normal' && Number.isInteger(state.searchWindowId) && typeof chrome.windows?.update === 'function') {
+    if (state.backgroundMode && wasWaitingVerification && state.windowState === 'minimized' && Number.isInteger(state.searchWindowId) && typeof chrome.windows?.update === 'function') {
       await chrome.windows.update(state.searchWindowId, { state: 'minimized' }).catch(() => undefined);
     }
     await notifyOrchestrator(nextState, 'progress', {
@@ -1112,7 +1117,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         linkedIn: typeof job.linkedIn === 'boolean' ? job.linkedIn : undefined,
         openLinkedInProfiles: false,
         backgroundMode: true,
-        windowState: job.windowState === 'normal' ? 'normal' : 'minimized',
+        windowState: job.windowState === 'focused'
+          ? 'focused'
+          : (job.windowState === 'normal' ? 'normal' : 'minimized'),
         openMonitor: Boolean(job.openMonitor),
         orchestrator: {
           jobId: String(job.jobId),

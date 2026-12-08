@@ -559,3 +559,30 @@ test('orchestrated run appends extraQueries to savedSettings.queries without ove
   assert.equal(started.started, true);
   assert.deepEqual(h.state().queries, ['decision makers', 'CEO', 'podcast host']);
 });
+
+test('orchestrated run with windowState=focused opens a focused window and does not minimize after CAPTCHA', async () => {
+  const h = harness({ withRuntimeGetUrl: true, withFetch: true });
+
+  const started = await h.message({
+    type: 'START_ORCHESTRATED_RUN',
+    job: {
+      jobId: 'job-focus-1',
+      token: 'tok-focus',
+      callbackUrl: 'http://127.0.0.1:45680',
+      domain: 'keepingitrealpod.com',
+      queries: ['decision makers', 'podcast host'],
+      windowState: 'focused'
+    }
+  }, 7, 1);
+
+  assert.equal(started.started, true);
+  assert.equal(h.createdWindows.length, 1);
+  assert.equal(h.createdWindows[0].focused, true);
+  assert.equal(h.createdWindows[0].state, undefined);
+
+  const searchWinId = h.createdWindows[0].id;
+  const searchTabId = h.createdWindows[0].tabs[0].id;
+  await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, searchTabId, searchWinId);
+  await results(h, searchTabId, []);
+  assert.equal(h.updatedWindows.some(w => w.id === searchWinId && w.state === 'minimized'), false);
+});

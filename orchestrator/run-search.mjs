@@ -2,6 +2,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -80,16 +81,85 @@ export function findChromeExecutable(overridePath = '') {
   return candidates.find(candidate => candidate && fs.existsSync(candidate)) || null;
 }
 
-function launchUrlInChrome(url, chromeOverride = '') {
+function normalizePathForCompare(rawPath) {
+  const resolved = path.resolve(String(rawPath || ''));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function findChromeProfileWithExtension(overrideProfile = '', { userDataDir = '', extensionDir = ROOT_DIR } = {}) {
+  const explicit = String(overrideProfile || process.env.DMF_CHROME_PROFILE || '').trim();
+  if (explicit) return explicit;
+
+  let resolvedUserDataDir = String(userDataDir || '').trim();
+  if (!resolvedUserDataDir) {
+    if (process.platform === 'win32') {
+      resolvedUserDataDir = path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data');
+    } else if (process.platform === 'darwin') {
+      resolvedUserDataDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+    } else {
+      resolvedUserDataDir = path.join(os.homedir(), '.config', 'google-chrome');
+    }
+  }
+  if (!resolvedUserDataDir || !fs.existsSync(resolvedUserDataDir)) return null;
+
+  let entries;
+  try {
+    entries = fs.readdirSync(resolvedUserDataDir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  const profileDirs = entries
+    .filter(e => e.isDirectory() && /^(Default|Profile \d+)$/.test(e.name))
+    .map(e => e.name)
+    .sort((a, b) => {
+      if (a === 'Default') return -1;
+      if (b === 'Default') return 1;
+      return a.localeCompare(b, undefined, { numeric: true });
+    });
+
+  const targetExtPath = normalizePathForCompare(extensionDir);
+  let nameFallbackProfile = null;
+
+  for (const profileName of profileDirs) {
+    for (const prefFile of ['Secure Preferences', 'Preferences']) {
+      const fullPrefPath = path.join(resolvedUserDataDir, profileName, prefFile);
+      if (!fs.existsSync(fullPrefPath)) continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(fullPrefPath, 'utf8'));
+      } catch {
+        continue;
+      }
+      const settings = parsed?.extensions?.settings;
+      if (!settings || typeof settings !== 'object') continue;
+      for (const ext of Object.values(settings)) {
+        if (!ext || typeof ext !== 'object') continue;
+        if (ext.path && normalizePathForCompare(ext.path) === targetExtPath) {
+          return profileName;
+        }
+        if (!nameFallbackProfile && ext.manifest?.name === 'Decision Makers Finder') {
+          nameFallbackProfile = profileName;
+        }
+      }
+    }
+  }
+
+  return nameFallbackProfile;
+}
+
+function launchUrlInChrome(url, { chromeOverride = '', profileDirectory = '' } = {}) {
   const chromeExe = findChromeExecutable(chromeOverride);
   if (chromeExe) {
-    const child = spawn(chromeExe, [url], {
+    const profileDir = findChromeProfileWithExtension(profileDirectory);
+    const launchArgs = profileDir ? [`--profile-directory=${profileDir}`, url] : [url];
+    const child = spawn(chromeExe, launchArgs, {
       detached: true,
       stdio: 'ignore',
       windowsHide: false
     });
     child.unref();
-    return { launcher: chromeExe };
+    return { launcher: chromeExe, profileDirectory: profileDir };
   }
 
   if (process.platform === 'win32') {
@@ -122,6 +192,7 @@ export function parseCliArgs(argv) {
     openMonitor: false,
     out: '',
     chrome: '',
+    profileDirectory: '',
     handshakeTimeoutMs: 25000,
     timeoutMs: 600000
   };
@@ -150,13 +221,15 @@ export function parseCliArgs(argv) {
       else if (val === 'false' || val === '0' || val === 'no') args.linkedIn = false;
     } else if (arg === '--window-state') {
       const val = String(next() || '').toLowerCase();
-      args.windowState = val === 'normal' ? 'normal' : 'minimized';
+      args.windowState = val === 'focused' ? 'focused' : (val === 'normal' ? 'normal' : 'minimized');
     } else if (arg === '--open-monitor') {
       args.openMonitor = true;
     } else if (arg === '--out' || arg === '-o') {
       args.out = next() || '';
     } else if (arg === '--chrome') {
       args.chrome = next() || '';
+    } else if (arg === '--profile-directory' || arg === '--profile') {
+      args.profileDirectory = String(next() || '').trim();
     } else if (arg === '--handshake-timeout-ms') {
       args.handshakeTimeoutMs = Math.max(5000, Number(next()) || 25000);
     } else if (arg === '--timeout-ms') {
@@ -211,8 +284,12 @@ export async function runOrchestratedSearch(options) {
       const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
 
       if (req.method === 'GET' && reqUrl.pathname === '/dmf-bridge') {
+        console.error('[DMF] Bridge page loaded by Chrome.');
         const address = server.address();
         const callbackUrl = `http://127.0.0.1:${address.port}`;
+        const normalizedWindowState = options.windowState === 'focused'
+          ? 'focused'
+          : (options.windowState === 'normal' ? 'normal' : 'minimized');
         const jobPayload = {
           jobId,
           token,
@@ -221,7 +298,7 @@ export async function runOrchestratedSearch(options) {
           queries: Array.isArray(options.queries) && options.queries.length ? options.queries : undefined,
           extraQueries: Array.isArray(options.extraQueries) && options.extraQueries.length ? options.extraQueries : undefined,
           linkedIn: typeof options.linkedIn === 'boolean' ? options.linkedIn : undefined,
-          windowState: options.windowState === 'normal' ? 'normal' : 'minimized',
+          windowState: normalizedWindowState,
           openMonitor: Boolean(options.openMonitor)
         };
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -310,8 +387,12 @@ export async function runOrchestratedSearch(options) {
       const address = server.address();
       const bridgeUrl = `http://127.0.0.1:${address.port}/dmf-bridge?jobId=${encodeURIComponent(jobId)}`;
       console.error(`[DMF] Local bridge listening on http://127.0.0.1:${address.port}`);
-      const launched = launchUrlInChrome(bridgeUrl, options.chrome);
-      console.error(`[DMF] Triggered real Chrome session (${launched.launcher}) for ${domain}…`);
+      const launched = launchUrlInChrome(bridgeUrl, {
+        chromeOverride: options.chrome,
+        profileDirectory: options.profileDirectory
+      });
+      const profileSuffix = launched.profileDirectory ? `, profile: ${launched.profileDirectory}` : '';
+      console.error(`[DMF] Triggered real Chrome session (${launched.launcher}${profileSuffix}) for ${domain}…`);
 
       handshakeTimer = setTimeout(() => {
         if (!handshakeDone) {
@@ -332,7 +413,7 @@ export async function runOrchestratedSearch(options) {
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.domain) {
-    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal] [--out <file.json>]');
+    console.error('Usage: node orchestrator/run-search.mjs --domain <company-url> [--query "<q>"] [--queries "<q1>;;<q2>"] [--extra-query "<q>"] [--extra-queries "<q1>;;<q2>"] [--linkedin true|false] [--window-state minimized|normal|focused] [--profile-directory <name>] [--out <file.json>]');
     process.exit(1);
   }
   const result = await runOrchestratedSearch(args);
