@@ -482,9 +482,47 @@ function extractContactsFromPayload(payload, { includeUnconfirmed = false } = {}
   return [];
 }
 
-export function normalizeEvaluatedRows(payload, { headers = DEFAULT_HEADERS, includeUnconfirmed = false, mainBusinessName = '', mainWebsite = '' } = {}) {
+export function resolveRelevancy(item) {
+  const explicit = String(item?.relevancy ?? '').trim();
+  if (explicit) {
+    const lower = explicit.toLowerCase();
+    if (lower.includes('decision')) return 'Decision Maker';
+    if (lower.includes('relevant')) return 'Relevant';
+    return explicit;
+  }
+  const title = String(item?.relevantTitle || item?.title || item?.role || '').trim();
+  const tier = Number(item?.tier);
+  if (/\b(assistant|coordinator|specialist|associate|intern|analyst|junior|jr\.?|administrator|support|representative|rep|editor|strategist|executive assistant|deputy|assistant manager)\b/i.test(title)) {
+    return 'Relevant';
+  }
+  if (
+    /\b(founder|co-founder|cofounder|owner|ceo|chief executive|president|cmo|chief marketing|managing director|partner|vp|vice president|head of|director)\b/i.test(title) ||
+    [1, 2, 3, 4, 5, 7, 8].includes(tier)
+  ) {
+    return 'Decision Maker';
+  }
+  return 'Relevant';
+}
+
+export function normalizeEvaluatedRows(
+  payload,
+  {
+    headers = DEFAULT_HEADERS,
+    includeUnconfirmed = false,
+    mainBusinessName = '',
+    mainWebsite = '',
+    mainYoutube = '',
+    mainSubscribers = '',
+    mainCountry = '',
+    mainLeadType = ''
+  } = {}
+) {
   const company = String(mainBusinessName || payload?.businessName || payload?.company || payload?.targetCompany || '').trim();
   const website = String(mainWebsite || payload?.website || payload?.domain || '').trim();
+  const youtube = String(mainYoutube || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || '').trim();
+  const subscribers = String(mainSubscribers ?? payload?.subscribers ?? '').trim();
+  const country = String(mainCountry || payload?.country || '').trim();
+  const leadType = String(mainLeadType || payload?.leadType || '').trim();
   const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
 
   return contacts.map(item => {
@@ -494,14 +532,24 @@ export function normalizeEvaluatedRows(payload, { headers = DEFAULT_HEADERS, inc
     const linkedinUrl = String(item.linkedinUrl || item.linkedInUrl || item.profileUrl || item.url || '').trim();
     const rowCompany = String(company || item.businessName || item.company || '').trim();
     const rowWebsite = String(website || item.website || item.domain || '').trim();
+    const rowYoutube = String(youtube || item.youtubeChannelLink || item.youtube || '').trim();
+    const rowSubscribers = String(subscribers || (item.subscribers != null ? item.subscribers : '')).trim();
+    const rowCountry = String(country || item.country || '').trim();
+    const rowLeadType = String(leadType || item.leadType || '').trim();
+    const relevancy = resolveRelevancy(item);
 
     const byHeader = {
       'first name': firstName,
       'last name': lastName,
+      'relevancy': relevancy,
       'title / role': title,
       'business name': rowCompany,
+      'youtube channel link': rowYoutube,
+      'subscribers': rowSubscribers,
       'website': rowWebsite,
-      'linkedin': linkedinUrl
+      'country': rowCountry,
+      'linkedin': linkedinUrl,
+      'lead type': rowLeadType
     };
 
     return headers.map(h => byHeader[String(h || '').trim().toLowerCase()] ?? '');
@@ -581,11 +629,15 @@ export async function appendEvaluatedRows({
   };
   const firstNameCol = findCol('first name', 0);
   const lastNameCol = findCol('last name', 1);
+  const relevancyCol = findCol('relevancy', 6);
   const titleCol = findCol('title / role', 7);
   const businessNameCol = findCol('business name', 8);
   const youtubeCol = findCol('youtube channel link', 9);
+  const subscribersCol = findCol('subscribers', 12);
   const websiteCol = findCol('website', 14);
+  const countryCol = findCol('country', 15);
   const linkedinCol = findCol('linkedin', 16);
+  const leadTypeCol = findCol('lead type', 18);
 
   const contacts = extractContactsFromPayload(payload, { includeUnconfirmed });
   const targetChannelKey = normalizeChannelUrl(
@@ -633,6 +685,18 @@ export async function appendEvaluatedRows({
   const channelWebsite = String(
     mainRow?.[websiteCol] || payload?.website || payload?.domain || ''
   ).trim();
+  const channelYoutube = String(
+    mainRow?.[youtubeCol] || channelUrl || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || ''
+  ).trim();
+  const channelSubscribers = String(
+    mainRow?.[subscribersCol] ?? payload?.subscribers ?? ''
+  ).trim();
+  const channelCountry = String(
+    mainRow?.[countryCol] || payload?.country || ''
+  ).trim();
+  const channelLeadType = String(
+    mainRow?.[leadTypeCol] || payload?.leadType || ''
+  ).trim();
 
   const existingKeys = new Set();
   if (matchedRowIndices.length === 0) {
@@ -651,12 +715,17 @@ export async function appendEvaluatedRows({
 
   for (const contact of contacts) {
     const { firstName, lastName } = resolveContactName(contact);
+    const relevancy = resolveRelevancy(contact);
     const rawTitle = String(contact.relevantTitle || contact.title || contact.role || '').trim();
     const title = rawTitle && rawTitle !== 'Title unavailable' ? rawTitle : '';
     const linkedinUrl = String(contact.linkedinUrl || contact.linkedInUrl || contact.profileUrl || contact.url || '').trim();
     const linkedinKey = normalizeLinkedInForDedup(linkedinUrl);
     const businessName = String(channelBusinessName || contact.businessName || contact.company || '').trim();
     const website = String(channelWebsite || contact.website || contact.domain || '').trim();
+    const youtube = String(channelYoutube || contact.youtubeChannelLink || contact.youtube || '').trim();
+    const subscribers = String(channelSubscribers || (contact.subscribers != null ? contact.subscribers : '')).trim();
+    const country = String(channelCountry || contact.country || '').trim();
+    const leadType = String(channelLeadType || contact.leadType || '').trim();
 
     let matchedRowIdx = -1;
     if (matchedRowIndices.length > 0 && linkedinKey && linkedinKey !== 'not found' && linkedinKey !== '—') {
@@ -685,13 +754,26 @@ export async function appendEvaluatedRows({
 
       if (firstName) pushCell(firstNameCol, firstName);
       if (lastName) pushCell(lastNameCol, lastName);
+      if (relevancy) pushCell(relevancyCol, relevancy);
       if (title) pushCell(titleCol, title);
       if (linkedinUrl) pushCell(linkedinCol, linkedinUrl);
       if (!String(existingRow[businessNameCol] || '').trim() && businessName) {
         pushCell(businessNameCol, businessName);
       }
+      if (!String(existingRow[youtubeCol] || '').trim() && youtube) {
+        pushCell(youtubeCol, youtube);
+      }
+      if (!String(existingRow[subscribersCol] || '').trim() && subscribers) {
+        pushCell(subscribersCol, subscribers);
+      }
       if (!String(existingRow[websiteCol] || '').trim() && website) {
         pushCell(websiteCol, website);
+      }
+      if (!String(existingRow[countryCol] || '').trim() && country) {
+        pushCell(countryCol, country);
+      }
+      if (!String(existingRow[leadTypeCol] || '').trim() && leadType) {
+        pushCell(leadTypeCol, leadType);
       }
       continue;
     }
@@ -707,10 +789,15 @@ export async function appendEvaluatedRows({
     const row = new Array(activeHeaders.length).fill('');
     if (firstNameCol >= 0) row[firstNameCol] = firstName;
     if (lastNameCol >= 0) row[lastNameCol] = lastName;
+    if (relevancyCol >= 0) row[relevancyCol] = relevancy;
     if (titleCol >= 0) row[titleCol] = title;
     if (businessNameCol >= 0) row[businessNameCol] = businessName;
+    if (youtubeCol >= 0) row[youtubeCol] = youtube;
+    if (subscribersCol >= 0) row[subscribersCol] = subscribers;
     if (websiteCol >= 0) row[websiteCol] = website;
+    if (countryCol >= 0) row[countryCol] = country;
     if (linkedinCol >= 0) row[linkedinCol] = linkedinUrl;
+    if (leadTypeCol >= 0) row[leadTypeCol] = leadType;
 
     if (matchedRowIndices.length === 0 && !allowDuplicates) {
       const globalKey = dedupKeyForRow(row, activeHeaders);

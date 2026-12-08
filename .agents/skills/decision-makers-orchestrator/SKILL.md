@@ -75,6 +75,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
          "person": "Jane Smith",
          "linkedinUrl": "https://www.linkedin.com/in/jane-smith/",
          "relevantTitle": "Chief Marketing Officer",
+         "relevancy": "Decision Maker",
          "verification": "Confirmed from supplied data",
          "linkAnalysis": "Heading and title state CMO at Target Company Name."
        }
@@ -86,6 +87,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
          "person": "Alex Reed",
          "linkedinUrl": "https://www.linkedin.com/in/alex-reed/",
          "relevantTitle": "Chief Operating Officer",
+         "relevancy": "Decision Maker",
          "verification": "Unconfirmed",
          "linkAnalysis": "Listed on target website as COO; outside the 8-tier priority list."
        }
@@ -99,7 +101,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    node orchestrator/google-sheets.mjs sync --input orchestrator/runs/<domain>-evaluated.json
    ```
    - Finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
-   - Populates `First Name`, `Last Name`, `Title / Role`, `Business Name`, `Website`, and `LinkedIn`.
+   - Populates `First Name`, `Last Name`, `Relevancy` (`Decision Maker` or `Relevant`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (leaving all other columns blank for now).
 
 ## Step 4: Present final output to the user
 

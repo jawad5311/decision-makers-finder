@@ -16,6 +16,7 @@ import {
   normalizeChannelUrl,
   extractNameFromLinkedInUrl,
   resolveContactName,
+  resolveRelevancy,
   parseGoogleSheetUrl,
   normalizeEvaluatedRows,
   dedupKeyForRow,
@@ -193,11 +194,12 @@ test('appendEvaluatedRows writes headers on empty sheet, appends rows, and dedup
   assert.equal(rows[0].length, DEFAULT_HEADERS.length);
   assert.equal(rows[0][0], 'Chris');
   assert.equal(rows[0][1], 'Marais');
-  assert.equal(rows[0][6], '');
+  assert.equal(rows[0][6], 'Decision Maker');
   assert.equal(rows[0][7], 'Head of Marketing & Communications');
   assert.equal(rows[0][8], 'Harrington Starr');
   assert.equal(rows[0][14], 'harringtonstarr.com');
   assert.equal(rows[0][16], 'https://www.linkedin.com/in/christianmarais/');
+  assert.equal(rows[0][27], '');
   assert.equal(rows[0][29], '');
   assert.equal(dedupKeyForRow(rows[0]), 'harringtonstarr.com||linkedin.com/in/christianmarais');
 
@@ -260,6 +262,14 @@ test('normalizeChannelUrl, extractNameFromLinkedInUrl, and resolveContactName pa
     resolveContactName({ person: 'Clayton Collins', linkedinUrl: 'https://www.linkedin.com/in/claytoncollins/' }),
     { firstName: 'Clayton', lastName: 'Collins' }
   );
+
+  assert.equal(resolveRelevancy({ relevancy: 'decision maker' }), 'Decision Maker');
+  assert.equal(resolveRelevancy({ relevancy: 'relevant' }), 'Relevant');
+  assert.equal(resolveRelevancy({ relevantTitle: 'VP of Marketing' }), 'Decision Maker');
+  assert.equal(resolveRelevancy({ relevantTitle: 'CEO' }), 'Decision Maker');
+  assert.equal(resolveRelevancy({ relevantTitle: 'Marketing Assistant' }), 'Relevant');
+  assert.equal(resolveRelevancy({ relevantTitle: 'Marketing Coordinator' }), 'Relevant');
+  assert.equal(resolveRelevancy({ relevantTitle: 'Marketing Manager' }), 'Relevant');
 });
 
 test('appendEvaluatedRows inserts under single channel row and updates/inserts cleanly on multi-row channels', async () => {
@@ -297,6 +307,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
       'Website': 'https://www.housingwire.com/',
       'Country': 'United States',
       'LinkedIn': 'linkedin.com/company/housingwire',
+      'Lead Type': 'Out-Bound',
       'Tags': 'business'
     }),
     makeRow({
@@ -391,12 +402,14 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
       {
         person: 'Clayton Collins',
         linkedinUrl: 'https://www.linkedin.com/in/claytoncollins/',
-        relevantTitle: 'Chief Executive Officer'
+        relevantTitle: 'Chief Executive Officer',
+        relevancy: 'Decision Maker'
       },
       {
         person: 'Name unavailable',
         linkedinUrl: 'https://www.linkedin.com/in/sarah-connor-9988a12/',
-        relevantTitle: 'VP of Marketing'
+        relevantTitle: 'Marketing Coordinator',
+        relevancy: 'Relevant'
       }
     ]
   };
@@ -415,22 +428,33 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(res1.addedCount, 1);
   assert.equal(res1.insertedAtRow, 4);
 
-  // Row 3 (index 2) updated title/LinkedIn while preserving email, subscribers, YouTube link, and tags!
+  // Row 3 (index 2) updated title/relevancy/LinkedIn while preserving email, subscribers, YouTube link, and tags!
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Title / Role')], 'Chief Executive Officer');
+  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Relevancy')], 'Decision Maker');
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('eMail')], 'clayton@hwmedia.com');
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
   assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Tags')], 'individual');
 
-  // Row 4 (index 3) is the newly inserted contact with ONLY the 6 fields populated.
+  // Row 4 (index 3) is the newly inserted contact with the 11 populated fields and all other columns blank.
   const insertedRow = sheetValues[3];
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('First Name')], 'Sarah');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Last Name')], 'Connor');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'VP of Marketing');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Relevancy')], 'Relevant');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'Marketing Coordinator');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Business Name')], 'HousingWire');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Website')], 'https://www.housingwire.com/');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Country')], 'United States');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('LinkedIn')], 'https://www.linkedin.com/in/sarah-connor-9988a12/');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Lead Type')], 'Out-Bound');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('eMail')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Channel Category')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Niche')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Lead Submitted By')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Tags')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Analysis Date')], '');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Comments')], '');
 
   // Row 5 (index 4) is Lab Coat Agents shifted down intact.
   assert.equal(sheetValues[4][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');

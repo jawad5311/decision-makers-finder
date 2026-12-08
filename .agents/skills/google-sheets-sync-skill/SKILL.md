@@ -47,10 +47,10 @@ Optional flags:
 ### Channel-row upsert behavior
 1. Finds all existing rows matching the channel's `YouTube Channel Link` (or `Website` fallback).
 2. For each confirmed contact, checks the `LinkedIn` column across those matching rows:
-   - **LinkedIn match found**: updates only the contact fields in place (`First Name`, `Last Name`, `Title / Role`, `LinkedIn`, plus `Business Name`/`Website` if blank) without overwriting existing emails, phones, subscribers, or tags.
+   - **LinkedIn match found**: updates only the contact fields in place (`First Name`, `Last Name`, `Relevancy`, `Title / Role`, `LinkedIn`, plus channel fields `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `Lead Type` if blank) without overwriting existing emails, phones, or tags.
    - **No LinkedIn match**: inserts new rows directly underneath the channel's row block via `insertDimension` (`ROWS`) and writes the new contact data.
 3. If a contact's name is missing or `Name unavailable`, extracts `First Name` and `Last Name` from the LinkedIn `/in/<slug>` URL (stripping trailing numeric/hash IDs).
-4. Currently writes these 6 columns per contact: `First Name`, `Last Name`, `Title / Role`, `Business Name` (copied from main channel row), `Website` (copied from main channel row), and `LinkedIn`.
+4. Currently writes these 11 columns per new contact (leaving all other columns blank): `First Name`, `Last Name`, `Relevancy` (`Decision Maker` or `Relevant`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (copying `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, and `Lead Type` from the main channel row).
 
 ## Columns in the Google Sheet
 

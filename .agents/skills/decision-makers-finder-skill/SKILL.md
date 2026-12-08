@@ -131,14 +131,23 @@ Determine each person's name using this priority order:
 
 Do not invent titles, company affiliations, employment dates, LinkedIn URLs, or search results. Distinguish current employment from former employment, education, recruiting, consulting, and similarly named companies. A former role does not count as a current target-company confirmation unless the evidence clearly indicates that it is current.
 
+## Relevancy classification
+
+For every retained contact (in both **Confirmed ranked matches** and **Unconfirmed profiles**), evaluate **Relevancy** and choose strictly between two values:
+
+- **`Decision Maker`**: The person has real authority / power to make decisions over marketing, partnerships, vendor selection, or business strategy (for example: Founder, Co-Founder, Owner, CEO, President, CMO, Chief Marketing & Communications Officer, VP of Marketing, Head of Marketing, Marketing Director / Director of Marketing, or a solo marketing lead at a small business with clear decision-making authority).
+- **`Relevant`**: The person is connected to the target company or its marketing/content team, but appears to be an assistant, coordinator, specialist, associate, subordinate reporting under a senior decision maker, or otherwise does not hold decision-making power.
+
 ## Output
 
 Show **only** confirmed matches and unconfirmed profiles. **Do not** show an **Excluded profiles** section in the output—omit all rejected/unrelated profiles.
 
 Return confirmed retained profiles in the eight-tier order under **Confirmed ranked matches** using this table:
 
-| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
-|---:|---:|---|---|---|---|---|
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Relevancy | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|---|
+
+For **Relevancy**, use `Decision Maker` or `Relevant` per **Relevancy classification**.
 
 For **Verification**, use `Confirmed from supplied data`, `Verified by Google search`, or `Confirmed from company website`.
 
@@ -146,14 +155,15 @@ For **Link analysis**, briefly state the exact supplied wording, Google search e
 
 After the confirmed table, include **Unconfirmed profiles** when applicable (covering company-linked contacts outside the priority designation list, website-discovered contacts without a confirmed LinkedIn match, and unresolved contacts when fewer than 3 confirmed matches exist). Format **Unconfirmed profiles** using the **exact same table columns** as **Confirmed ranked matches**:
 
-| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
-|---:|---:|---|---|---|---|---|
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Relevancy | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|---|
 
 For unconfirmed rows:
 - Use `—` for **Rank** and **Tier** when unranked or outside the priority list.
 - Include the **Person** name (from supplied data, website, search, or parsed from the LinkedIn URL slug), or `Name unavailable` only if unparseable.
 - Include the **LinkedIn URL** when available (or the discovered website page URL / `Not found` if absent).
 - Include the **Relevant title** when available, or `Title unavailable`.
+- Include **Relevancy** (`Decision Maker` or `Relevant`).
 - Use `Unconfirmed` (or `Unknown - cannot verify`) for **Verification**.
 - In **Link analysis**, state the supplied, Google search, or website evidence and the remaining limitation (or explain why the contact is outside the priority list). Never present unconfirmed profiles as confirmed matches.
 
@@ -163,18 +173,18 @@ Target company: Example Media Ltd
 
 **Confirmed ranked matches**
 
-| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
-|---:|---:|---|---|---|---|---|
-| 1 | 1 | Jane Smith | https://www.linkedin.com/in/jane-smith/ | CMO | Confirmed from supplied data | The supplied description says 'CMO at Example Media Ltd,' directly linking Jane Smith to the target company. |
-| 2 | 4 | Omar Khan | https://www.linkedin.com/in/omar-khan/ | Head of Marketing | Verified by Google search | The supplied record was Unknown because the description was incomplete. A Google search using the LinkedIn URL and name 'Omar Khan' returned his matching profile as Head of Marketing at Example Media Ltd. |
-| 3 | 7 | Sara Lee | https://www.linkedin.com/in/sara-lee/ | Founder | Confirmed from company website | Discovered by exploring links on examplemedia.com; listed on the company's team page as Founder with a direct LinkedIn profile link matching the URL. |
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Relevancy | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|---|
+| 1 | 1 | Jane Smith | https://www.linkedin.com/in/jane-smith/ | CMO | Decision Maker | Confirmed from supplied data | The supplied description says 'CMO at Example Media Ltd,' directly linking Jane Smith to the target company. |
+| 2 | 4 | Omar Khan | https://www.linkedin.com/in/omar-khan/ | Head of Marketing | Decision Maker | Verified by Google search | The supplied record was Unknown because the description was incomplete. A Google search using the LinkedIn URL and name 'Omar Khan' returned his matching profile as Head of Marketing at Example Media Ltd. |
+| 3 | 6 | Maya Lin | https://www.linkedin.com/in/maya-lin/ | Marketing Manager | Relevant | Confirmed from company website | Listed under the Head of Marketing on examplemedia.com's team page; relevant marketing contact without final executive decision authority. |
 
 **Unconfirmed profiles**
 
-| Rank | Tier | Person | LinkedIn URL | Relevant title | Verification | Link analysis |
-|---:|---:|---|---|---|---|---|
-| — | — | David Patel | https://www.linkedin.com/in/david-patel/ | Chief Operating Officer | Unconfirmed | Listed on the official company website as COO at Example Media Ltd with linked LinkedIn URL; outside the eight-tier priority designation list. |
-| — | — | Alex Reed | https://www.linkedin.com/in/alex-reed/ | Title unavailable | Unknown - cannot verify | Name extracted from the LinkedIn URL slug; supplied title and description were empty and no target-company match was found via Google search. |
+| Rank | Tier | Person | LinkedIn URL | Relevant title | Relevancy | Verification | Link analysis |
+|---:|---:|---|---|---|---|---|---|
+| — | — | David Patel | https://www.linkedin.com/in/david-patel/ | Chief Operating Officer | Decision Maker | Unconfirmed | Listed on the official company website as COO at Example Media Ltd with linked LinkedIn URL; outside the eight-tier priority designation list. |
+| — | — | Alex Reed | https://www.linkedin.com/in/alex-reed/ | Title unavailable | Relevant | Unknown - cannot verify | Name extracted from the LinkedIn URL slug; supplied title and description were empty and no target-company match was found via Google search. |
 
 ## Quality checks
 
@@ -186,3 +196,4 @@ Target company: Example Media Ltd
 6. Confirm supplied-data, Google-verified, and website-confirmed matches are sorted strictly by Tier 1 through Tier 8, preserving input order within ties, and unconfirmed contacts appear afterward in the same table format.
 7. Confirm every link analysis states the evidence used and avoids speculation.
 8. Confirm duplicate URLs were merged and no title, company, LinkedIn URL, or search result was invented.
+9. Confirm every retained row evaluates **Relevancy** as either `Decision Maker` or `Relevant`.
