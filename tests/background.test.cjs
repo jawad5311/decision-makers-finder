@@ -641,3 +641,158 @@ test('orchestrated run with rawQueries=true searches Google directly without pre
   assert.match(openedUrl, /q=%22Zana%20Hajdini%22%20Producer%20linkedin#dmf-run=/);
   assert.equal(openedUrl.includes('keepingitrealpod.com'), false);
 });
+
+test('when one search tab hits a CAPTCHA, other tabs still extract their current page but pause advancing until CAPTCHA is solved', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialStorage: {
+      decisionMakerRunState: {
+        running: true,
+        paused: false,
+        pausedFromPhase: null,
+        resumeAction: null,
+        runId: 'run-multi-1',
+        phase: 'searching',
+        backgroundMode: false,
+        windowState: 'minimized',
+        orchestrator: null,
+        waitingNextDelay: false,
+        domain: 'example.com',
+        queries: ['q0', 'q1', 'q2', 'q3', 'q4', 'q5'],
+        rawQueries: false,
+        linkedIn: false,
+        openLinkedInProfiles: false,
+        records: [],
+        savedRows: [],
+        nextQueryIndex: 3,
+        queriesCompleted: 0,
+        searchTabId: 201,
+        searchTabIds: [201, 202, 203],
+        searchWindowId: 1,
+        searchTabQueries: { 201: 0, 202: 1, 203: 2 },
+        verificationTabs: [],
+        pendingNextSearchTabs: [],
+        profileLinks: [],
+        totalProfilesFound: 0,
+        profileIndex: -1,
+        profileTabIds: [],
+        sourceTabId: 7,
+        sourceWindowId: 1,
+        monitorWindowId: null,
+        settingsWindowId: null,
+        startedAt: 0,
+        logs: []
+      }
+    }
+  });
+
+  // Tab 201 hits a CAPTCHA.
+  const verRes = await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, 201, 1);
+  assert.equal(verRes.waitingForVerification, true);
+  assert.equal(h.state().phase, 'waiting-verification');
+  assert.deepEqual(h.state().verificationTabs, [201]);
+
+  // Tab 202 and Tab 203 finish extracting their current pages while Tab 201 still has CAPTCHA.
+  const alice = 'https://www.linkedin.com/in/alice/';
+  const bob = 'https://www.linkedin.com/in/bob/';
+  const res202 = await results(h, 202, [alice], [{ link: alice, heading: 'Alice', div1: 'CEO', div2: 'Example' }]);
+  assert.equal(res202.accepted, true);
+  assert.equal(res202.pausedForVerification, true);
+
+  const res203 = await results(h, 203, [bob], [{ link: bob, heading: 'Bob', div1: 'CMO', div2: 'Example' }]);
+  assert.equal(res203.accepted, true);
+  assert.equal(res203.pausedForVerification, true);
+
+  // Links from Tab 202 and Tab 203 were extracted and saved, but NEITHER tab moved to the next query/page!
+  assert.deepEqual(h.state().profileLinks, [alice, bob]);
+  assert.equal(h.state().phase, 'waiting-verification');
+  assert.deepEqual(h.state().pendingNextSearchTabs, [202, 203]);
+  assert.equal(h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
+  assert.equal(h.removed.length, 0);
+
+  // User solves the CAPTCHA on Tab 201 -> Tab 201 submits its results -> ALL three tabs resume with next queries!
+  const carol = 'https://www.linkedin.com/in/carol/';
+  const res201 = await results(h, 201, [carol], [{ link: carol, heading: 'Carol', div1: 'Founder', div2: 'Example' }]);
+  assert.equal(res201.accepted, true);
+  assert.deepEqual(h.state().profileLinks, [alice, bob, carol]);
+  assert.equal(h.state().phase, 'searching');
+  assert.deepEqual(h.state().verificationTabs, []);
+  assert.deepEqual(h.state().pendingNextSearchTabs, []);
+
+  const nextQueryMsgs = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
+  assert.equal(nextQueryMsgs.length, 3);
+  assert.deepEqual(
+    nextQueryMsgs.map(m => ({ tabId: m.id, query: m.message.queryText })),
+    [
+      { tabId: 202, query: 'example.com q3' },
+      { tabId: 203, query: 'example.com q4' },
+      { tabId: 201, query: 'example.com q5' }
+    ]
+  );
+
+  // All 3 tabs finish their final queries -> run completes cleanly only after the last tab finishes.
+  await results(h, 202, []);
+  assert.equal(h.state().running, true);
+  await results(h, 203, []);
+  assert.equal(h.state().running, true);
+  await results(h, 201, []);
+  assert.equal(h.state().running, false);
+  assert.equal(h.state().phase, 'complete');
+});
+
+test('closing the CAPTCHA tab manually resumes other tabs that were paused waiting for verification', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialStorage: {
+      decisionMakerRunState: {
+        running: true,
+        paused: false,
+        pausedFromPhase: null,
+        resumeAction: null,
+        runId: 'run-multi-2',
+        phase: 'waiting-verification',
+        backgroundMode: false,
+        windowState: 'minimized',
+        orchestrator: null,
+        waitingNextDelay: false,
+        domain: 'example.com',
+        queries: ['q0', 'q1', 'q2', 'q3'],
+        rawQueries: false,
+        linkedIn: false,
+        openLinkedInProfiles: false,
+        records: [],
+        savedRows: [],
+        nextQueryIndex: 2,
+        queriesCompleted: 1,
+        searchTabId: 301,
+        searchTabIds: [301, 302],
+        searchWindowId: 1,
+        searchTabQueries: { 301: 0 },
+        verificationTabs: [301],
+        pendingNextSearchTabs: [302],
+        profileLinks: [],
+        totalProfilesFound: 0,
+        profileIndex: -1,
+        profileTabIds: [],
+        sourceTabId: 7,
+        sourceWindowId: 1,
+        monitorWindowId: null,
+        settingsWindowId: null,
+        startedAt: 0,
+        logs: []
+      }
+    }
+  });
+
+  // Simulate manually closing the CAPTCHA tab (301) -> Tab 302 resumes immediately with q2.
+  h.openWindows.set(99, { id: 99, type: 'normal', tabs: [{ id: 301, windowId: 99, index: 0 }] });
+  await h.closeWindow(99);
+
+  assert.equal(h.state().phase, 'searching');
+  assert.deepEqual(h.state().verificationTabs, []);
+  assert.deepEqual(h.state().pendingNextSearchTabs, []);
+  const nextQueryMsgs = h.sentMessages.filter(m => m.message?.type === 'RUN_NEXT_GOOGLE_QUERY');
+  assert.equal(nextQueryMsgs.length, 1);
+  assert.equal(nextQueryMsgs[0].id, 302);
+  assert.equal(nextQueryMsgs[0].message.queryText, 'example.com q2');
+});

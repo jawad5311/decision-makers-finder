@@ -150,6 +150,10 @@ function deriveCurrentTask(state) {
   }
   if (state.phase === 'waiting-verification') {
     const activeQuery = queries[Math.max(0, nextIdx - 1)] || '';
+    const pausedTabs = (state.pendingNextSearchTabs || []).length;
+    if (pausedTabs > 0) {
+      return `Verification needed — ${pausedTabs} other ${pausedTabs === 1 ? 'tab' : 'tabs'} paused until CAPTCHA is solved`;
+    }
     return activeQuery
       ? `Verification needed for "${activeQuery}" — complete check in the Google search tab`
       : 'Waiting for Google verification in the search tab';
@@ -498,6 +502,7 @@ async function finishRun(phase = 'complete', logMessage = '') {
     searchTabIds: [],
     searchWindowId: null,
     verificationTabs: [],
+    pendingNextSearchTabs: [],
     finishedAt: Date.now(),
     logs: appendLog(state.logs, level, logMessage || defaultMsg)
   };
@@ -524,22 +529,28 @@ function buildSearchQueryText(domain, query, linkedIn = false, rawQueries = fals
   return `${cleanHost} ${cleanQuery}${suffix}`;
 }
 
-async function launchNextSearch() {
+async function launchNextSearch(preferredTabId = null) {
   const state = await getRunState();
-  if (!state.running || state.nextQueryIndex >= state.queries.length) return;
+  if (!state.running || state.paused || (state.verificationTabs || []).length > 0 || state.nextQueryIndex >= state.queries.length) return;
   const queryIndex = state.nextQueryIndex;
   const queryText = state.queries[queryIndex];
   const fullQueryText = buildSearchQueryText(state.domain, queryText, state.linkedIn, state.rawQueries);
   const url = `${buildSearchUrl(state.domain, queryText, state.linkedIn, state.rawQueries)}#dmf-run=${encodeURIComponent(state.runId)}&dmf-query=${queryIndex}`;
 
-  if (Number.isInteger(state.searchTabId)) {
-    const tabId = state.searchTabId;
+  const targetTabId = Number.isInteger(preferredTabId) ? preferredTabId : state.searchTabId;
+  if (Number.isInteger(targetTabId)) {
+    const tabId = targetTabId;
+    const nextSearchTabIds = [...new Set([...(state.searchTabIds || []), tabId])];
+    const nextSearchTabQueries = { ...(state.searchTabQueries || {}), [tabId]: queryIndex };
+    const nextPendingTabs = (state.pendingNextSearchTabs || []).filter(id => id !== tabId);
     await setRunState({
       ...state,
       waitingNextDelay: false,
       nextQueryIndex: queryIndex + 1,
-      searchTabIds: [tabId],
-      searchTabQueries: { [tabId]: queryIndex },
+      searchTabId: state.searchTabId ?? tabId,
+      searchTabIds: nextSearchTabIds,
+      searchTabQueries: nextSearchTabQueries,
+      pendingNextSearchTabs: nextPendingTabs,
       logs: appendLog(
         state.logs,
         'progress',
@@ -595,14 +606,18 @@ async function launchNextSearch() {
     return;
   }
 
-  const nextTabIds = tab?.id != null ? [tab.id] : [];
-  const nextTabQueries = tab?.id != null ? { [tab.id]: queryIndex } : {};
+  const nextTabIds = tab?.id != null
+    ? [...new Set([...(latest.searchTabIds || []), tab.id])]
+    : [...(latest.searchTabIds || [])];
+  const nextTabQueries = tab?.id != null
+    ? { ...(latest.searchTabQueries || {}), [tab.id]: queryIndex }
+    : { ...(latest.searchTabQueries || {}) };
 
   await setRunState({
     ...latest,
     waitingNextDelay: false,
     nextQueryIndex: queryIndex + 1,
-    searchTabId: tab?.id ?? null,
+    searchTabId: latest.searchTabId ?? tab?.id ?? null,
     searchTabIds: nextTabIds,
     searchWindowId,
     searchTabQueries: nextTabQueries,
@@ -777,6 +792,7 @@ async function startRun(message, sender) {
     searchWindowId: null,
     searchTabQueries: {},
     verificationTabs: [],
+    pendingNextSearchTabs: [],
     profileLinks: [],
     totalProfilesFound: 0,
     profileIndex: -1,
@@ -808,6 +824,41 @@ async function startRun(message, sender) {
   }
   await notifyOrchestrator(latestState, 'started');
   return { started: true, monitorWindowId, runId: latestState.runId };
+}
+
+async function advanceReadySearchTabs(readyTabIds) {
+  for (const readyTabId of readyTabIds) {
+    const latest = await getRunState();
+    if (!latest.running || latest.paused || (latest.verificationTabs || []).length > 0) return;
+    if (latest.nextQueryIndex < latest.queries.length) {
+      await launchNextSearch(readyTabId);
+    } else {
+      const remainingIds = (latest.searchTabIds || []).filter(id => id !== readyTabId);
+      const remainingPending = (latest.pendingNextSearchTabs || []).filter(id => id !== readyTabId);
+      const nextSearchTabId = latest.searchTabId === readyTabId ? (remainingIds[0] ?? null) : latest.searchTabId;
+      await setRunState({
+        ...latest,
+        searchTabId: nextSearchTabId,
+        searchTabIds: remainingIds,
+        pendingNextSearchTabs: remainingPending
+      });
+      await chrome.tabs.remove(readyTabId).catch(() => undefined);
+    }
+  }
+  const finalState = await getRunState();
+  const hasInFlightQueries = Object.keys(finalState.searchTabQueries || {}).length > 0;
+  const hasVerification = (finalState.verificationTabs || []).length > 0;
+  const hasPendingTabs = (finalState.pendingNextSearchTabs || []).length > 0;
+  if (
+    finalState.running &&
+    !finalState.paused &&
+    finalState.nextQueryIndex >= finalState.queries.length &&
+    !hasInFlightQueries &&
+    !hasVerification &&
+    !hasPendingTabs
+  ) {
+    await startProfileQueue(finalState);
+  }
 }
 
 async function acceptGoogleResults(message, sender) {
@@ -872,13 +923,16 @@ async function acceptGoogleResults(message, sender) {
 
   const wasWaitingVerification = (state.verificationTabs || []).includes(tabId);
   const remainingVerificationTabs = (state.verificationTabs || []).filter(id => id !== tabId);
+  const nextSearchTabIds = [...new Set([...(state.searchTabIds || []), tabId])];
+  const nextTabQueries = { ...(state.searchTabQueries || {}) };
+  delete nextTabQueries[tabId];
 
   const baseState = {
     ...state,
     phase: state.paused ? 'paused' : (remainingVerificationTabs.length ? 'waiting-verification' : 'searching'),
     queriesCompleted: state.queriesCompleted + 1,
     searchTabId: state.searchTabId ?? tabId,
-    searchTabIds: [tabId],
+    searchTabIds: nextSearchTabIds,
     verificationTabs: remainingVerificationTabs,
     profileLinks: nextProfileLinks,
     records: nextRecords,
@@ -895,35 +949,69 @@ async function acceptGoogleResults(message, sender) {
   );
 
   if (state.paused) {
-    const nextTabQueries = { ...(state.searchTabQueries || {}) };
-    delete nextTabQueries[tabId];
     const pausedState = {
       ...baseState,
       savedRows,
       waitingNextDelay: false,
-      pausedFromPhase: 'searching',
+      pausedFromPhase: remainingVerificationTabs.length ? 'waiting-verification' : 'searching',
       resumeAction: hasMoreQueries ? 'launch-next-search' : 'start-profile-queue',
       searchTabQueries: nextTabQueries,
+      pendingNextSearchTabs: [...new Set([...(state.pendingNextSearchTabs || []), tabId])],
       logs
     };
     await setRunState(pausedState);
     await saveExportText(pausedState);
-    if (!hasMoreQueries) {
-      await setRunState({ ...pausedState, searchTabId: null, searchTabIds: [] });
+    if (!hasMoreQueries && !Object.keys(nextTabQueries).length && !remainingVerificationTabs.length) {
+      await setRunState({ ...pausedState, searchTabId: null, searchTabIds: [], pendingNextSearchTabs: [] });
       await chrome.tabs.remove(tabId).catch(() => undefined);
     }
     return { accepted: true, profiles: nextProfileLinks.length };
   }
 
-  if (hasMoreQueries) {
-    const nextTabQueries = { ...(state.searchTabQueries || {}) };
-    delete nextTabQueries[tabId];
+  if (remainingVerificationTabs.length > 0) {
+    const pendingNextSearchTabs = [...new Set([...(state.pendingNextSearchTabs || []), tabId])];
+    const waitingNextState = {
+      ...baseState,
+      savedRows,
+      waitingNextDelay: false,
+      searchTabQueries: nextTabQueries,
+      pendingNextSearchTabs,
+      logs: appendLog(
+        logs,
+        'info',
+        'Paused next search on tab while waiting for Google verification',
+        'Extracted current page; will continue automatically once CAPTCHA is solved.'
+      )
+    };
+    await setRunState(waitingNextState);
+    await saveExportText(waitingNextState);
+    await notifyOrchestrator(waitingNextState, 'progress', {
+      queryLabel,
+      newUniqueCount,
+      totalSaved: nextProfileLinks.length
+    });
+    return { accepted: true, profiles: nextProfileLinks.length, pausedForVerification: true };
+  }
+
+  const pausedTabs = (state.pendingNextSearchTabs || []).filter(
+    id => id !== tabId && nextSearchTabIds.includes(id) && !(id in nextTabQueries)
+  );
+  const hasOtherActiveQueries = Object.keys(nextTabQueries).length > 0;
+
+  if (hasMoreQueries || pausedTabs.length > 0 || hasOtherActiveQueries) {
     const nextState = {
       ...baseState,
       savedRows,
       waitingNextDelay: false,
       searchTabQueries: nextTabQueries,
-      logs
+      pendingNextSearchTabs: [],
+      logs: pausedTabs.length > 0
+        ? appendLog(
+          logs,
+          'info',
+          `Verification solved — resuming ${pausedTabs.length} paused ${pausedTabs.length === 1 ? 'tab' : 'tabs'}`
+        )
+        : logs
     };
     await setRunState(nextState);
     await saveExportText(nextState);
@@ -935,7 +1023,7 @@ async function acceptGoogleResults(message, sender) {
       newUniqueCount,
       totalSaved: nextProfileLinks.length
     });
-    await launchNextSearch();
+    await advanceReadySearchTabs([...pausedTabs, tabId]);
 
     return { accepted: true, profiles: nextProfileLinks.length };
   }
@@ -947,6 +1035,7 @@ async function acceptGoogleResults(message, sender) {
     searchTabId: null,
     searchTabIds: [],
     searchTabQueries: {},
+    pendingNextSearchTabs: [],
     logs
   };
   await setRunState(doneState);
@@ -1278,18 +1367,20 @@ chrome.tabs.onRemoved.addListener(tabId => {
     if (state.searchTabIds?.includes(tabId) || state.searchTabId === tabId) {
       const remaining = (state.searchTabIds || []).filter(id => id !== tabId);
       const verificationTabs = (state.verificationTabs || []).filter(id => id !== tabId);
+      const pendingNextSearchTabs = (state.pendingNextSearchTabs || []).filter(id => id !== tabId);
       const queryIndex = state.searchTabQueries?.[tabId];
       const queryLabel = Number.isInteger(queryIndex) ? state.queries?.[queryIndex] : '';
       const nextTabQueries = { ...(state.searchTabQueries || {}) };
       delete nextTabQueries[tabId];
       const nextState = {
         ...state,
-        searchTabId: state.searchTabId === tabId ? null : state.searchTabId,
+        searchTabId: state.searchTabId === tabId ? (remaining[0] ?? null) : state.searchTabId,
         searchTabIds: remaining,
         searchTabQueries: nextTabQueries,
-        queriesCompleted: state.queriesCompleted + 1,
+        queriesCompleted: Number.isInteger(queryIndex) ? state.queriesCompleted + 1 : state.queriesCompleted,
         verificationTabs,
-        phase: verificationTabs.length ? 'waiting-verification' : 'searching',
+        pendingNextSearchTabs: verificationTabs.length ? pendingNextSearchTabs : [],
+        phase: state.paused ? 'paused' : (verificationTabs.length ? 'waiting-verification' : 'searching'),
         logs: appendLog(
           state.logs,
           'warning',
@@ -1297,9 +1388,12 @@ chrome.tabs.onRemoved.addListener(tabId => {
         )
       };
       await setRunState(nextState);
-      if (nextState.nextQueryIndex < nextState.queries.length && !remaining.length && !nextState.waitingNextDelay) {
+      if (nextState.paused || verificationTabs.length > 0) return;
+      if (pendingNextSearchTabs.length > 0) {
+        await advanceReadySearchTabs(pendingNextSearchTabs);
+      } else if (nextState.nextQueryIndex < nextState.queries.length && !remaining.length && !nextState.waitingNextDelay) {
         await launchNextSearch();
-      } else if (nextState.nextQueryIndex >= nextState.queries.length && !remaining.length) {
+      } else if (nextState.nextQueryIndex >= nextState.queries.length && !remaining.length && !Object.keys(nextTabQueries).length) {
         await startProfileQueue(nextState);
       }
     } else if ((state.phase === 'opening-profiles' || (state.phase === 'paused' && state.pausedFromPhase === 'opening-profiles')) && state.profileTabIds?.includes(tabId)) {
