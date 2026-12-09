@@ -5,10 +5,13 @@
   const PROSPECT_COUNT_ID = 'dmf-prospect-count';
   const STYLE_ID = 'dmf-floating-styles';
   const RUN_STATE_KEY = 'decisionMakerRunState';
+  const RUNS_STORE_KEY = 'decisionMakerRuns';
   const DEFAULT_QUERY = 'decision makers';
   let enabled = true;
+  let showFloatingButton = true;
   let settings = { queries: [DEFAULT_QUERY], blacklist: [] };
   let runState = { running: false, phase: 'idle' };
+  let allRuns = {};
   let googlePageReported = false;
   let googlePageProcessing = false;
   let searchPageTabId = null;
@@ -50,8 +53,32 @@
       Boolean(document.querySelector('meta[name="dmf-orchestrator-bridge"][content="1"]'));
   }
 
+  function getPageRun() {
+    if (isGooglePage() && searchPageRunId) {
+      return allRuns[searchPageRunId] || (runState?.runId === searchPageRunId ? runState : null);
+    }
+    const host = cleanDomain().toLowerCase();
+    const activeRuns = Object.values(allRuns || {}).filter(r => r?.running === true);
+    if (host) {
+      const byDomain = activeRuns.find(r => String(r.domain || '').toLowerCase() === host);
+      if (byDomain) return byDomain;
+    }
+    if (!Object.keys(allRuns || {}).length && runState?.running === true && host && String(runState.domain || '').toLowerCase() === host) {
+      return runState;
+    }
+    return null;
+  }
+
+  function hasAnyActiveSearchRun() {
+    const activePhases = ['searching', 'waiting-verification', 'paused'];
+    if (Object.values(allRuns || {}).some(r => r?.running === true && activePhases.includes(r.phase))) {
+      return true;
+    }
+    return runState?.running === true && activePhases.includes(runState.phase);
+  }
+
   function canShowStartButton() {
-    return enabled && !runState.running && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted() && !isOrchestratorBridgePage();
+    return enabled && showFloatingButton && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted() && !isOrchestratorBridgePage();
   }
 
   function ensureStyles() {
@@ -193,9 +220,15 @@
     document.getElementById(STOP_BUTTON_ID)?.remove();
     document.getElementById(PROSPECT_COUNT_ID)?.remove();
 
-    if (runState.running) {
-      const uniqueCount = runState.profileLinks?.length || 0;
-      const totalFound = runState.totalProfilesFound || 0;
+    if (!enabled || !showFloatingButton) {
+      document.getElementById(TOOLBAR_ID)?.remove();
+      return;
+    }
+
+    const pageRun = getPageRun();
+    if (pageRun?.running) {
+      const uniqueCount = pageRun.profileLinks?.length || 0;
+      const totalFound = pageRun.totalProfilesFound || 0;
       const countButton = makeButton(
         PROSPECT_COUNT_ID,
         `${uniqueCount}/${totalFound} saved · Log`,
@@ -206,7 +239,7 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         event.stopPropagation();
-        chrome.runtime.sendMessage({ type: 'OPEN_MONITOR_WINDOW' });
+        chrome.runtime.sendMessage({ type: 'OPEN_MONITOR_WINDOW', runId: pageRun.runId });
       });
       ensureToolbar().appendChild(countButton);
 
@@ -219,7 +252,7 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         event.stopPropagation();
-        chrome.runtime.sendMessage({ type: 'STOP_SEARCH_RUN' });
+        chrome.runtime.sendMessage({ type: 'STOP_SEARCH_RUN', runId: pageRun.runId });
       });
       ensureToolbar().appendChild(stopButton);
       return;
@@ -317,8 +350,7 @@
     if (!enabled || !isGooglePage() || googlePageReported || googlePageProcessing) return;
     const marker = new URLSearchParams(location.hash.slice(1));
     const hasMarker = Boolean(marker.get('dmf-run') && marker.has('dmf-query') && location.pathname === '/search');
-    const activeGooglePage = runState.running === true &&
-      ['searching', 'waiting-verification', 'paused'].includes(runState.phase) &&
+    const activeGooglePage = hasAnyActiveSearchRun() &&
       (location.pathname === '/search' || location.pathname.startsWith('/sorry/'));
     if (!hasMarker && !activeGooglePage) return;
     googlePageProcessing = true;
@@ -880,13 +912,22 @@
     }
   }
 
-  chrome.storage.local.get({ enabled: true, queries: [DEFAULT_QUERY], blacklist: [], [RUN_STATE_KEY]: { running: false, phase: 'idle' } }, result => {
+  chrome.storage.local.get({
+    enabled: true,
+    showFloatingButton: true,
+    queries: [DEFAULT_QUERY],
+    blacklist: [],
+    [RUN_STATE_KEY]: { running: false, phase: 'idle' },
+    [RUNS_STORE_KEY]: {}
+  }, result => {
     enabled = result.enabled !== false;
+    showFloatingButton = result.showFloatingButton !== false;
     settings = {
       queries: Array.isArray(result.queries) && result.queries.length ? result.queries : [DEFAULT_QUERY],
       blacklist: Array.isArray(result.blacklist) ? result.blacklist : []
     };
-    runState = result[RUN_STATE_KEY];
+    runState = result[RUN_STATE_KEY] || { running: false, phase: 'idle' };
+    allRuns = result[RUNS_STORE_KEY] || {};
     renderControls();
     reportGooglePage();
     runAiAnalysisAutomation();
@@ -898,15 +939,35 @@
       enabled = changes.enabled.newValue !== false;
       if (!enabled) googlePageReported = true;
     }
+    if (changes.showFloatingButton) {
+      showFloatingButton = changes.showFloatingButton.newValue !== false;
+    }
     if (changes.queries) settings.queries = changes.queries.newValue || [DEFAULT_QUERY];
     if (changes.blacklist) settings.blacklist = changes.blacklist.newValue || [];
+    if (changes[RUNS_STORE_KEY]) {
+      const prevRun = searchPageRunId ? allRuns[searchPageRunId] : null;
+      allRuns = changes[RUNS_STORE_KEY].newValue || {};
+      if (searchPageRunId && allRuns[searchPageRunId]) {
+        const nextRun = allRuns[searchPageRunId];
+        runState = nextRun;
+        if (prevRun?.phase === 'paused' && nextRun.phase === 'searching') {
+          if (activePollTrigger && !googlePageReported) activePollTrigger();
+          else if (!googlePageReported && !googlePageProcessing) reportGooglePage();
+        }
+      }
+    }
     if (changes[RUN_STATE_KEY]) {
       const previous = runState;
-      runState = changes[RUN_STATE_KEY].newValue || { running: false, phase: 'idle' };
-      if (previous.running && !runState.running && runState.phase === 'complete' && !runState.backgroundMode) showCompletionToast(runState);
-      if (previous.phase === 'paused' && runState.phase === 'searching') {
-        if (activePollTrigger && !googlePageReported) activePollTrigger();
-        else if (!googlePageReported && !googlePageProcessing) reportGooglePage();
+      const nextPrimary = changes[RUN_STATE_KEY].newValue || { running: false, phase: 'idle' };
+      if (!searchPageRunId || nextPrimary.runId === searchPageRunId) {
+        runState = nextPrimary;
+        if (previous.running && !runState.running && runState.phase === 'complete' && !runState.backgroundMode && (!runState.domain || runState.domain === cleanDomain())) {
+          showCompletionToast(runState);
+        }
+        if (previous.phase === 'paused' && runState.phase === 'searching') {
+          if (activePollTrigger && !googlePageReported) activePollTrigger();
+          else if (!googlePageReported && !googlePageProcessing) reportGooglePage();
+        }
       }
     }
     renderControls();

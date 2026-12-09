@@ -4,7 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function createContentHarness({ readyState = 'interactive', url = 'https://www.google.com/search?q=example.com%20owner#dmf-run=run-1&dmf-query=0' } = {}) {
+function createContentHarness({
+  readyState = 'interactive',
+  url = 'https://www.google.com/search?q=example.com%20owner#dmf-run=run-1&dmf-query=0',
+  enabled = true,
+  showFloatingButton = true,
+  allRuns = null
+} = {}) {
   const parsedUrl = new URL(url);
   let currentReadyState = readyState;
   let now = 1000;
@@ -13,6 +19,7 @@ function createContentHarness({ readyState = 'interactive', url = 'https://www.g
   const windowListeners = new Map();
   const runtimeMessages = [];
   let onMessageListener = null;
+  const elementsById = new Map();
 
   const anchor = {
     href: 'https://www.linkedin.com/in/alice-smith/',
@@ -39,13 +46,38 @@ function createContentHarness({ readyState = 'interactive', url = 'https://www.g
     closest: () => searchForm
   };
 
+  const makeFakeEl = () => {
+    const el = {
+      _id: '',
+      get id() { return this._id; },
+      set id(v) { this._id = v; if (v) elementsById.set(v, this); },
+      style: {},
+      children: [],
+      setAttribute: () => {},
+      appendChild(child) {
+        this.children.push(child);
+        if (child?.id) elementsById.set(child.id, child);
+        return child;
+      },
+      addEventListener: () => {},
+      remove() {
+        if (this._id) elementsById.delete(this._id);
+      }
+    };
+    return el;
+  };
+
   const document = {
     get readyState() { return currentReadyState; },
-    body: { innerText: 'Alice Smith - CEO at Example', appendChild: () => {}, scrollHeight: 1200 },
-    head: { appendChild: () => {} },
+    body: {
+      innerText: 'Alice Smith - CEO at Example',
+      appendChild: child => { if (child?.id) elementsById.set(child.id, child); return child; },
+      scrollHeight: 1200
+    },
+    head: { appendChild: child => { if (child?.id) elementsById.set(child.id, child); return child; } },
     documentElement: { appendChild: () => {} },
-    getElementById: () => null,
-    createElement: () => ({ id: '', style: {}, setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {}, remove: () => {} }),
+    getElementById: id => elementsById.get(id) || null,
+    createElement: () => makeFakeEl(),
     createElementNS: () => ({ setAttribute: () => {}, innerHTML: '' }),
     querySelector: sel => {
       if (sel.includes('textarea[name="q"]')) return searchInput;
@@ -78,10 +110,12 @@ function createContentHarness({ readyState = 'interactive', url = 'https://www.g
     storage: {
       local: {
         get: (_defaults, cb) => cb({
-          enabled: true,
+          enabled,
+          showFloatingButton,
           queries: ['owner'],
           blacklist: [],
-          decisionMakerRunState: runState
+          decisionMakerRunState: runState,
+          decisionMakerRuns: allRuns || { [runState.runId]: runState }
         })
       },
       onChanged: { addListener: () => {} }
@@ -144,6 +178,7 @@ function createContentHarness({ readyState = 'interactive', url = 'https://www.g
   return {
     runtimeMessages,
     timers,
+    elementsById,
     get formSubmitted() { return formSubmitted; },
     get searchInputValue() { return searchInputValue; },
     setReadyState: next => { currentReadyState = next; },
@@ -206,4 +241,38 @@ test('content.js RUN_NEXT_GOOGLE_QUERY submits search form on a 0ms timer withou
   // Form submit is scheduled at 0ms delay so sendResponse flushes first.
   h.flushTimersAt(1000);
   assert.equal(h.formSubmitted, true);
+});
+
+test('content.js hides floating button when showFloatingButton=false without stopping Google search extraction', async () => {
+  const h = createContentHarness({ readyState: 'complete', enabled: true, showFloatingButton: false });
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(h.elementsById.has('dmf-floating-toolbar'), false);
+  assert.equal(h.elementsById.has('dmf-start-button'), false);
+  const readyMsg = h.runtimeMessages.find(m => m.msg.type === 'GOOGLE_RESULTS_READY');
+  assert.ok(readyMsg, 'Google search extraction must still run when only the floating button is hidden');
+});
+
+test('content.js hides floating button and stops Google search extraction when enabled=false', async () => {
+  const h = createContentHarness({ readyState: 'complete', enabled: false, showFloatingButton: true });
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(h.elementsById.has('dmf-floating-toolbar'), false);
+  assert.equal(h.runtimeMessages.some(m => m.msg.type === 'GOOGLE_RESULTS_READY'), false);
+});
+
+test('content.js still shows Start Search on beta.com while a separate run is active on alpha.com', async () => {
+  const h = createContentHarness({
+    readyState: 'complete',
+    url: 'https://www.beta.com/',
+    enabled: true,
+    showFloatingButton: true,
+    allRuns: {
+      'run-alpha': { running: true, runId: 'run-alpha', domain: 'alpha.com', phase: 'searching' }
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(h.elementsById.has('dmf-start-button'), true);
+  assert.equal(h.elementsById.has('dmf-stop-button'), false);
 });

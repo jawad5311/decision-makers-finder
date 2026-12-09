@@ -1,15 +1,17 @@
 const RUN_STATE_KEY = 'decisionMakerRunState';
+const RUNS_STORE_KEY = 'decisionMakerRuns';
 const RUN_HISTORY_KEY = 'decisionMakerRunHistory';
 const EXPORT_TEXT_KEY = 'decisionMakerExportText';
 const PENDING_AI_KEY = 'decisionMakerPendingAi';
 const NEXT_PROFILE_ALARM = 'dmf-next-profile';
+const NEXT_PROFILE_ALARM_PREFIX = 'dmf-next-profile:';
 const BRIDGE_POLL_ALARM = 'dmf-orchestrator-bridge-poll';
 const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:47832';
 const AI_URL_FILE = 'ai-url.txt';
 const MONITOR_PAGE = 'monitor.html';
 const SETTINGS_PAGE = 'settings.html';
 const MAX_LOGS = 200;
-const MAX_HISTORY_RUNS = 10;
+const MAX_HISTORY_RUNS = 20;
 const PROFILE_DELAY_MIN_MS = 15000;
 const PROFILE_DELAY_MAX_MS = 30000;
 const MAX_PROFILE_TABS = 3;
@@ -187,45 +189,124 @@ function deriveCurrentTask(state) {
   return 'Ready to search';
 }
 
+function profileAlarmName(runId) {
+  return runId ? `${NEXT_PROFILE_ALARM_PREFIX}${runId}` : NEXT_PROFILE_ALARM;
+}
+
+function emptyRunState() {
+  return { running: false, phase: 'idle', logs: [], profileLinks: [], records: [], savedRows: [] };
+}
+
+async function getAllRuns() {
+  const result = await chrome.storage.local.get({
+    [RUNS_STORE_KEY]: {},
+    [RUN_HISTORY_KEY]: {},
+    [RUN_STATE_KEY]: null
+  });
+  const merged = { ...(result[RUN_HISTORY_KEY] || {}), ...(result[RUNS_STORE_KEY] || {}) };
+  const primary = result[RUN_STATE_KEY];
+  if (primary?.runId && !merged[primary.runId]) {
+    merged[primary.runId] = primary;
+  }
+  return merged;
+}
+
+async function getActiveRuns() {
+  const all = await getAllRuns();
+  return Object.values(all).filter(run => run && run.running === true);
+}
+
+function hasAnyGlobalVerification(runsMap, excludeRunId = null) {
+  return Object.values(runsMap || {}).some(run =>
+    run &&
+    run.running === true &&
+    run.runId !== excludeRunId &&
+    (run.verificationTabs || []).length > 0
+  );
+}
+
+async function findRunBySearchTabId(tabId) {
+  if (tabId == null) return null;
+  const active = await getActiveRuns();
+  return active.find(run => run.searchTabId === tabId || (run.searchTabIds || []).includes(tabId)) || null;
+}
+
+async function findRunByProfileTabId(tabId) {
+  if (tabId == null) return null;
+  const active = await getActiveRuns();
+  return active.find(run => (run.profileTabIds || []).includes(tabId)) || null;
+}
+
+async function findRunBySourceTabId(tabId) {
+  if (tabId == null) return null;
+  const active = await getActiveRuns();
+  return active.find(run => run.sourceTabId === tabId) || null;
+}
+
+async function findRunByMonitorWindowId(windowId) {
+  if (windowId == null) return null;
+  const all = await getAllRuns();
+  return Object.values(all).find(run => run?.monitorWindowId === windowId) || null;
+}
+
 async function getRunState(runId = null) {
   const result = await chrome.storage.local.get({
-    [RUN_STATE_KEY]: { running: false, phase: 'idle', logs: [], profileLinks: [], records: [], savedRows: [] },
+    [RUN_STATE_KEY]: emptyRunState(),
+    [RUNS_STORE_KEY]: {},
     [RUN_HISTORY_KEY]: {}
   });
-  const current = result[RUN_STATE_KEY];
-  if (runId && current?.runId !== runId) {
-    return result[RUN_HISTORY_KEY]?.[runId] || current;
+  const current = result[RUN_STATE_KEY] || emptyRunState();
+  if (runId) {
+    return result[RUNS_STORE_KEY]?.[runId] ||
+      result[RUN_HISTORY_KEY]?.[runId] ||
+      (current?.runId === runId ? current : emptyRunState());
   }
   return current;
 }
 
-async function setRunState(state, { preserveTask = false } = {}) {
+async function setRunState(state, { preserveTask = false, makePrimary = true } = {}) {
   const next = preserveTask ? state : { ...state, currentTask: deriveCurrentTask(state) };
-  const payload = { [RUN_STATE_KEY]: next };
+  const existing = await chrome.storage.local.get({
+    [RUN_STATE_KEY]: null,
+    [RUNS_STORE_KEY]: {},
+    [RUN_HISTORY_KEY]: {}
+  });
+  const currentPrimary = existing[RUN_STATE_KEY];
+  const merged = { ...(existing[RUN_HISTORY_KEY] || {}), ...(existing[RUNS_STORE_KEY] || {}) };
+  if (currentPrimary?.runId && !merged[currentPrimary.runId]) {
+    merged[currentPrimary.runId] = currentPrimary;
+  }
   if (next.runId) {
-    const existing = await chrome.storage.local.get({ [RUN_HISTORY_KEY]: {} });
-    const history = { ...(existing[RUN_HISTORY_KEY] || {}), [next.runId]: next };
-    const entries = Object.entries(history).sort((a, b) => (b[1]?.startedAt || 0) - (a[1]?.startedAt || 0)).slice(0, MAX_HISTORY_RUNS);
-    payload[RUN_HISTORY_KEY] = Object.fromEntries(entries);
+    merged[next.runId] = next;
+  }
+  const activeEntries = Object.entries(merged).filter(([, r]) => r?.running === true);
+  const finishedEntries = Object.entries(merged)
+    .filter(([, r]) => r?.running !== true)
+    .sort((a, b) => (b[1]?.startedAt || 0) - (a[1]?.startedAt || 0))
+    .slice(0, MAX_HISTORY_RUNS);
+  const pruned = Object.fromEntries([...activeEntries, ...finishedEntries]);
+
+  const shouldUpdatePrimary =
+    makePrimary ||
+    !currentPrimary?.runId ||
+    currentPrimary.runId === next.runId ||
+    (!currentPrimary.running && next.running);
+
+  const payload = {
+    [RUNS_STORE_KEY]: pruned,
+    [RUN_HISTORY_KEY]: pruned
+  };
+  if (shouldUpdatePrimary) {
+    payload[RUN_STATE_KEY] = next;
   }
   await chrome.storage.local.set(payload);
   return next;
 }
 
 async function updateRunById(runId, updater, options = {}) {
-  const current = await getRunState();
-  if (!runId || current.runId === runId) {
-    return setRunState(updater(current), options);
-  }
-  const stored = await chrome.storage.local.get({ [RUN_HISTORY_KEY]: {} });
-  const history = { ...(stored[RUN_HISTORY_KEY] || {}) };
-  if (!history[runId]) return current;
-  const updated = options.preserveTask
-    ? updater(history[runId])
-    : { ...updater(history[runId]), currentTask: deriveCurrentTask(updater(history[runId])) };
-  history[runId] = updated;
-  await chrome.storage.local.set({ [RUN_HISTORY_KEY]: history });
-  return updated;
+  const target = await getRunState(runId || null);
+  if (!target?.runId && runId) return target;
+  return setRunState(updater(target), { ...options, makePrimary: false });
 }
 
 async function findNormalWindowId(preferredWindowId) {
@@ -319,6 +400,17 @@ async function notifyOrchestrator(state, eventType, extra = {}) {
   } catch {
     return false;
   }
+}
+
+async function createDedicatedSearchWindow(state, url) {
+  if (!chrome.windows?.create) return null;
+  const win = await chrome.windows.create({ url, type: 'normal', focused: true });
+  let tab = win?.tabs?.[0] || null;
+  if (!tab && Number.isInteger(win?.id) && typeof chrome.tabs?.query === 'function') {
+    const tabs = await chrome.tabs.query({ windowId: win.id }).catch(() => []);
+    tab = tabs?.[0] || null;
+  }
+  return { windowId: win?.id ?? tab?.windowId ?? null, tab };
 }
 
 async function createBackgroundSearchWindow(url, { minimized = true, focused = false } = {}) {
@@ -432,8 +524,10 @@ async function openMonitorWindow(state, { focus = true, forceNew = false } = {})
     try {
       const sourceWin = await chrome.windows.get(state.sourceWindowId);
       if (Number.isInteger(sourceWin?.left) && Number.isInteger(sourceWin?.top) && Number.isInteger(sourceWin?.width)) {
-        createOptions.left = Math.max(sourceWin.left + 16, sourceWin.left + sourceWin.width - createOptions.width - 24);
-        createOptions.top = sourceWin.top + 48;
+        const activeCount = (await getActiveRuns()).length;
+        const cascadeOffset = forceNew ? Math.max(0, activeCount - 1) * 32 : 0;
+        createOptions.left = Math.max(sourceWin.left + 16, sourceWin.left + sourceWin.width - createOptions.width - 24 - cascadeOffset);
+        createOptions.top = sourceWin.top + 48 + cascadeOffset;
       }
     } catch {
       // Use default placement.
@@ -477,9 +571,17 @@ async function openSettingsWindow() {
   return win?.id ?? null;
 }
 
-async function finishRun(phase = 'complete', logMessage = '') {
+async function finishRun(runId = null, phase = 'complete', logMessage = '') {
+  if (typeof runId === 'string' && ['complete', 'stopped', 'error'].includes(runId)) {
+    logMessage = phase === 'complete' ? '' : phase;
+    phase = runId;
+    runId = null;
+  }
+  const state = await getRunState(runId);
+  if (!state?.runId && !state?.running) return state;
+  await chrome.alarms.clear(profileAlarmName(state.runId));
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
-  const state = await getRunState();
+  const hadVerification = (state.verificationTabs || []).length > 0;
   const prevSearchTabs = [...new Set([...(state.searchTabIds || []), ...(state.searchTabId != null ? [state.searchTabId] : [])])];
   const prevSearchWindowId = state.searchWindowId;
   const count = (state.profileLinks || []).length;
@@ -506,15 +608,27 @@ async function finishRun(phase = 'complete', logMessage = '') {
     finishedAt: Date.now(),
     logs: appendLog(state.logs, level, logMessage || defaultMsg)
   };
-  await setRunState(nextState);
+  await setRunState(nextState, { makePrimary: !runId });
   for (const tabId of prevSearchTabs) {
     await chrome.tabs.remove(tabId).catch(() => undefined);
   }
-  if (Number.isInteger(prevSearchWindowId) && typeof chrome.windows?.remove === 'function') {
+  if (Number.isInteger(prevSearchWindowId) && prevSearchWindowId !== state.sourceWindowId && typeof chrome.windows?.remove === 'function') {
     await chrome.windows.remove(prevSearchWindowId).catch(() => undefined);
   }
   await notifyOrchestrator(nextState, 'finished', { phase });
+  if (hadVerification) {
+    await resumeAllRunsWaitingForVerification();
+  }
   return nextState;
+}
+
+async function stopAllRuns(phase = 'stopped', logMessage = '') {
+  const active = await getActiveRuns();
+  const stopped = [];
+  for (const run of active) {
+    stopped.push(await finishRun(run.runId, phase, logMessage));
+  }
+  return stopped;
 }
 
 function buildSearchQueryText(domain, query, linkedIn = false, rawQueries = false) {
@@ -529,9 +643,14 @@ function buildSearchQueryText(domain, query, linkedIn = false, rawQueries = fals
   return `${cleanHost} ${cleanQuery}${suffix}`;
 }
 
-async function launchNextSearch(preferredTabId = null) {
-  const state = await getRunState();
+async function launchNextSearch(runId = null, preferredTabId = null) {
+  if (Number.isInteger(runId) && preferredTabId === null) {
+    preferredTabId = runId;
+    runId = null;
+  }
+  const state = await getRunState(runId);
   if (!state.running || state.paused || (state.verificationTabs || []).length > 0 || state.nextQueryIndex >= state.queries.length) return;
+  if (state.nextQueryIndex > 0 && hasAnyGlobalVerification(await getAllRuns())) return;
   const queryIndex = state.nextQueryIndex;
   const queryText = state.queries[queryIndex];
   const fullQueryText = buildSearchQueryText(state.domain, queryText, state.linkedIn, state.rawQueries);
@@ -557,7 +676,7 @@ async function launchNextSearch(preferredTabId = null) {
         `Searching ${queryIndex + 1}/${state.queries.length} in same Google window: "${queryText}"`,
         fullQueryText
       )
-    });
+    }, { makePrimary: !runId });
 
     if (typeof chrome.tabs?.sendMessage === 'function') {
       try {
@@ -593,6 +712,10 @@ async function launchNextSearch(preferredTabId = null) {
     });
     tab = bgWin?.tab || null;
     searchWindowId = bgWin?.windowId ?? null;
+  } else {
+    const dedicatedWin = await createDedicatedSearchWindow(state, url);
+    tab = dedicatedWin?.tab || null;
+    searchWindowId = dedicatedWin?.windowId ?? null;
   }
   if (!tab) {
     tab = await createSearchTabNextToSource(state, url, { active: !state.backgroundMode });
@@ -600,9 +723,12 @@ async function launchNextSearch(preferredTabId = null) {
       searchWindowId = tab.windowId;
     }
   }
-  const latest = await getRunState();
+  const latest = await getRunState(state.runId);
   if (!latest.running) {
     if (tab?.id != null) await chrome.tabs.remove(tab.id).catch(() => undefined);
+    if (Number.isInteger(searchWindowId) && searchWindowId !== latest.sourceWindowId && typeof chrome.windows?.remove === 'function') {
+      await chrome.windows.remove(searchWindowId).catch(() => undefined);
+    }
     return;
   }
 
@@ -627,7 +753,7 @@ async function launchNextSearch(preferredTabId = null) {
       `Opened Google search ${queryIndex + 1}/${latest.queries.length}: "${queryText}"`,
       fullQueryText
     )
-  });
+  }, { makePrimary: !runId });
 }
 
 async function saveExportText(state) {
@@ -657,11 +783,11 @@ async function startProfileQueue(state) {
   };
 
   if (searchedState.openLinkedInProfiles === false || !searchedState.profileLinks.length) {
-    await setRunState(searchedState);
+    await setRunState(searchedState, { makePrimary: false });
     const msg = searchedState.profileLinks.length
       ? `All searches complete — ${count} unique ${noun} saved`
       : 'All searches complete — no LinkedIn profiles found';
-    return finishRun('complete', msg);
+    return finishRun(searchedState.runId, 'complete', msg);
   }
   const nextState = {
     ...searchedState,
@@ -670,13 +796,13 @@ async function startProfileQueue(state) {
     currentProfileUrl: null,
     profileTabIds: []
   };
-  await setRunState(nextState);
+  await setRunState(nextState, { makePrimary: false });
   await openNextProfile(nextState);
 }
 
 async function openNextProfile(state) {
   const nextIndex = state.profileIndex + 1;
-  if (nextIndex >= state.profileLinks.length) return finishRun('complete');
+  if (nextIndex >= state.profileLinks.length) return finishRun(state.runId, 'complete');
   const profileUrl = state.profileLinks[nextIndex];
   const tab = await createBrowserTab(state, { url: profileUrl, active: false });
   const delayMs = randomDelayMs(15, 30);
@@ -698,26 +824,35 @@ async function openNextProfile(state) {
     profileTabOpenedAt: { ...(state.profileTabOpenedAt || {}), [tab.id]: Date.now() },
     logs
   };
-  await setRunState(nextState);
+  await setRunState(nextState, { makePrimary: false });
   if (hasMore) {
-    await scheduleNextProfile(delayMs);
+    await scheduleNextProfile(state.runId, delayMs);
   }
   return nextState;
 }
 
-async function scheduleNextProfile(delayMs = randomDelayMs(15, 30)) {
-  await chrome.alarms.clear(NEXT_PROFILE_ALARM);
-  await chrome.alarms.create(NEXT_PROFILE_ALARM, { when: Date.now() + delayMs });
+async function scheduleNextProfile(runId = null, delayMs = randomDelayMs(15, 30)) {
+  if (typeof runId === 'number') {
+    delayMs = runId;
+    runId = null;
+  }
+  const alarmName = profileAlarmName(runId);
+  await chrome.alarms.clear(alarmName);
+  await chrome.alarms.create(alarmName, { when: Date.now() + delayMs });
 }
 
 async function startRun(message, sender) {
   const domain = cleanDomain(message.domain);
   const savedSettings = await chrome.storage.local.get({
+    enabled: true,
     linkedIn: false,
     openLinkedInProfiles: false,
     queries: ['decision makers'],
     settingsWindowId: null
   });
+  if (savedSettings.enabled === false) {
+    return { started: false, error: 'Extension is turned off.' };
+  }
   const baseQueries = Array.isArray(message.queries) && message.queries.length ? message.queries : savedSettings.queries;
   const extraQueries = Array.isArray(message.extraQueries) ? message.extraQueries : [];
   const seenQueries = new Set();
@@ -739,12 +874,6 @@ async function startRun(message, sender) {
     return { started: false, error: 'A valid domain and at least one query are required.' };
   }
   const current = await getRunState();
-  if (current.running) {
-    if (!message.backgroundMode) {
-      await openMonitorWindow(current, { focus: true });
-    }
-    return { started: false, error: 'A search is already running.' };
-  }
 
   const backgroundMode = Boolean(message.backgroundMode);
   const windowState = message.windowState === 'focused'
@@ -809,29 +938,34 @@ async function startRun(message, sender) {
       `${queries.length} ${queries.length === 1 ? 'query' : 'queries'}${linkedIn ? ' · +linkedin' : ''}`
     )
   };
-  await chrome.alarms.clear(NEXT_PROFILE_ALARM);
-  await setRunState(state);
+  await chrome.alarms.clear(profileAlarmName(state.runId));
+  await setRunState(state, { makePrimary: true });
 
-  // Move focus to the Google search tab/window first (or launch in background), then optionally show the log window.
-  await launchNextSearch();
-  const latestState = await getRunState();
+  // Open the run's dedicated Google search window first (or background window), then optionally open its own log window.
+  await launchNextSearch(state.runId);
+  const latestState = await getRunState(state.runId);
   let monitorWindowId = null;
   if (openMonitor) {
     monitorWindowId = await openMonitorWindow(latestState, { focus: true, forceNew: true });
     if (Number.isInteger(monitorWindowId)) {
-      await setRunState({ ...latestState, monitorWindowId });
+      await setRunState({ ...latestState, monitorWindowId }, { makePrimary: true });
     }
   }
   await notifyOrchestrator(latestState, 'started');
   return { started: true, monitorWindowId, runId: latestState.runId };
 }
 
-async function advanceReadySearchTabs(readyTabIds) {
+async function advanceReadySearchTabs(runId, readyTabIds) {
+  if (Array.isArray(runId) && readyTabIds === undefined) {
+    readyTabIds = runId;
+    runId = null;
+  }
   for (const readyTabId of readyTabIds) {
-    const latest = await getRunState();
+    const latest = await getRunState(runId);
     if (!latest.running || latest.paused || (latest.verificationTabs || []).length > 0) return;
+    if (hasAnyGlobalVerification(await getAllRuns())) return;
     if (latest.nextQueryIndex < latest.queries.length) {
-      await launchNextSearch(readyTabId);
+      await launchNextSearch(latest.runId, readyTabId);
     } else {
       const remainingIds = (latest.searchTabIds || []).filter(id => id !== readyTabId);
       const remainingPending = (latest.pendingNextSearchTabs || []).filter(id => id !== readyTabId);
@@ -841,11 +975,11 @@ async function advanceReadySearchTabs(readyTabIds) {
         searchTabId: nextSearchTabId,
         searchTabIds: remainingIds,
         pendingNextSearchTabs: remainingPending
-      });
+      }, { makePrimary: false });
       await chrome.tabs.remove(readyTabId).catch(() => undefined);
     }
   }
-  const finalState = await getRunState();
+  const finalState = await getRunState(runId);
   const hasInFlightQueries = Object.keys(finalState.searchTabQueries || {}).length > 0;
   const hasVerification = (finalState.verificationTabs || []).length > 0;
   const hasPendingTabs = (finalState.pendingNextSearchTabs || []).length > 0;
@@ -861,9 +995,37 @@ async function advanceReadySearchTabs(readyTabIds) {
   }
 }
 
+async function resumeAllRunsWaitingForVerification() {
+  const allRuns = await getAllRuns();
+  if (hasAnyGlobalVerification(allRuns)) return;
+  const waitingRuns = Object.values(allRuns).filter(
+    run => run && run.running === true && !run.paused && (run.pendingNextSearchTabs || []).length > 0
+  );
+  for (const run of waitingRuns) {
+    const latest = await getRunState(run.runId);
+    if (!latest.running || latest.paused || (latest.verificationTabs || []).length > 0) continue;
+    const pausedTabs = (latest.pendingNextSearchTabs || []).filter(
+      id => (latest.searchTabIds || []).includes(id) && !(id in (latest.searchTabQueries || {}))
+    );
+    if (!pausedTabs.length) continue;
+    const resumed = {
+      ...latest,
+      phase: 'searching',
+      pendingNextSearchTabs: [],
+      logs: appendLog(
+        latest.logs,
+        'info',
+        `Verification solved — resuming ${pausedTabs.length} paused ${pausedTabs.length === 1 ? 'tab' : 'tabs'}`
+      )
+    };
+    await setRunState(resumed, { makePrimary: false });
+    await advanceReadySearchTabs(resumed.runId, pausedTabs);
+  }
+}
+
 async function acceptGoogleResults(message, sender) {
-  const state = await getRunState();
   const tabId = sender.tab?.id;
+  const state = (await findRunBySearchTabId(tabId)) || (await getRunState());
   const isActiveTab = tabId != null && (state.searchTabId === tabId || (state.searchTabIds || []).includes(tabId));
   if (!state.running || !['searching', 'waiting-verification', 'paused'].includes(state.phase) || !isActiveTab) {
     return { accepted: false };
@@ -888,7 +1050,7 @@ async function acceptGoogleResults(message, sender) {
       pausedFromPhase: state.paused ? 'waiting-verification' : state.pausedFromPhase,
       verificationTabs,
       logs
-    });
+    }, { makePrimary: false });
     if (state.backgroundMode) {
       await focusSearchTabForVerification(waitingState, tabId);
     }
@@ -923,13 +1085,16 @@ async function acceptGoogleResults(message, sender) {
 
   const wasWaitingVerification = (state.verificationTabs || []).includes(tabId);
   const remainingVerificationTabs = (state.verificationTabs || []).filter(id => id !== tabId);
+  const allRuns = await getAllRuns();
+  const hasOtherRunVerification = hasAnyGlobalVerification(allRuns, state.runId);
+  const hasGlobalVerification = remainingVerificationTabs.length > 0 || hasOtherRunVerification;
   const nextSearchTabIds = [...new Set([...(state.searchTabIds || []), tabId])];
   const nextTabQueries = { ...(state.searchTabQueries || {}) };
   delete nextTabQueries[tabId];
 
   const baseState = {
     ...state,
-    phase: state.paused ? 'paused' : (remainingVerificationTabs.length ? 'waiting-verification' : 'searching'),
+    phase: state.paused ? 'paused' : (hasGlobalVerification ? 'waiting-verification' : 'searching'),
     queriesCompleted: state.queriesCompleted + 1,
     searchTabId: state.searchTabId ?? tabId,
     searchTabIds: nextSearchTabIds,
@@ -953,22 +1118,25 @@ async function acceptGoogleResults(message, sender) {
       ...baseState,
       savedRows,
       waitingNextDelay: false,
-      pausedFromPhase: remainingVerificationTabs.length ? 'waiting-verification' : 'searching',
+      pausedFromPhase: hasGlobalVerification ? 'waiting-verification' : 'searching',
       resumeAction: hasMoreQueries ? 'launch-next-search' : 'start-profile-queue',
       searchTabQueries: nextTabQueries,
       pendingNextSearchTabs: [...new Set([...(state.pendingNextSearchTabs || []), tabId])],
       logs
     };
-    await setRunState(pausedState);
+    await setRunState(pausedState, { makePrimary: false });
     await saveExportText(pausedState);
-    if (!hasMoreQueries && !Object.keys(nextTabQueries).length && !remainingVerificationTabs.length) {
-      await setRunState({ ...pausedState, searchTabId: null, searchTabIds: [], pendingNextSearchTabs: [] });
+    if (!hasMoreQueries && !Object.keys(nextTabQueries).length && !hasGlobalVerification) {
+      await setRunState({ ...pausedState, searchTabId: null, searchTabIds: [], pendingNextSearchTabs: [] }, { makePrimary: false });
       await chrome.tabs.remove(tabId).catch(() => undefined);
+    }
+    if (wasWaitingVerification && !hasGlobalVerification) {
+      await resumeAllRunsWaitingForVerification();
     }
     return { accepted: true, profiles: nextProfileLinks.length };
   }
 
-  if (remainingVerificationTabs.length > 0) {
+  if (hasGlobalVerification) {
     const pendingNextSearchTabs = [...new Set([...(state.pendingNextSearchTabs || []), tabId])];
     const waitingNextState = {
       ...baseState,
@@ -983,7 +1151,7 @@ async function acceptGoogleResults(message, sender) {
         'Extracted current page; will continue automatically once CAPTCHA is solved.'
       )
     };
-    await setRunState(waitingNextState);
+    await setRunState(waitingNextState, { makePrimary: false });
     await saveExportText(waitingNextState);
     await notifyOrchestrator(waitingNextState, 'progress', {
       queryLabel,
@@ -1013,7 +1181,7 @@ async function acceptGoogleResults(message, sender) {
         )
         : logs
     };
-    await setRunState(nextState);
+    await setRunState(nextState, { makePrimary: false });
     await saveExportText(nextState);
     if (state.backgroundMode && wasWaitingVerification && state.windowState === 'minimized' && Number.isInteger(state.searchWindowId) && typeof chrome.windows?.update === 'function') {
       await chrome.windows.update(state.searchWindowId, { state: 'minimized' }).catch(() => undefined);
@@ -1023,7 +1191,10 @@ async function acceptGoogleResults(message, sender) {
       newUniqueCount,
       totalSaved: nextProfileLinks.length
     });
-    await advanceReadySearchTabs([...pausedTabs, tabId]);
+    await advanceReadySearchTabs(state.runId, [...pausedTabs, tabId]);
+    if (wasWaitingVerification) {
+      await resumeAllRunsWaitingForVerification();
+    }
 
     return { accepted: true, profiles: nextProfileLinks.length };
   }
@@ -1038,19 +1209,23 @@ async function acceptGoogleResults(message, sender) {
     pendingNextSearchTabs: [],
     logs
   };
-  await setRunState(doneState);
+  await setRunState(doneState, { makePrimary: false });
   await saveExportText(doneState);
   await chrome.tabs.remove(tabId).catch(() => undefined);
   await startProfileQueue(doneState);
+  if (wasWaitingVerification) {
+    await resumeAllRunsWaitingForVerification();
+  }
   return { accepted: true, profiles: nextProfileLinks.length };
 }
 
-async function pauseRun() {
-  const state = await getRunState();
+async function pauseRun(runId = null) {
+  const state = await getRunState(runId);
   if (!state.running || state.paused || state.phase === 'paused') {
     return { paused: Boolean(state.paused), state };
   }
   const resumeAction = state.waitingNextDelay ? 'launch-next-search' : state.resumeAction || null;
+  await chrome.alarms.clear(profileAlarmName(state.runId));
   await chrome.alarms.clear(NEXT_PROFILE_ALARM);
   const nextState = await setRunState({
     ...state,
@@ -1060,12 +1235,12 @@ async function pauseRun() {
     waitingNextDelay: false,
     phase: 'paused',
     logs: appendLog(state.logs, 'warning', 'Search paused')
-  });
+  }, { makePrimary: !runId });
   return { paused: true, state: nextState };
 }
 
-async function resumeRun() {
-  const state = await getRunState();
+async function resumeRun(runId = null) {
+  const state = await getRunState(runId);
   if (!state.running || (!state.paused && state.phase !== 'paused')) {
     return { resumed: false, state };
   }
@@ -1078,10 +1253,14 @@ async function resumeRun() {
     resumeAction: null,
     phase: targetPhase,
     logs: appendLog(state.logs, 'info', 'Search resumed')
-  });
+  }, { makePrimary: !runId });
 
   if (resumeAction === 'launch-next-search') {
-    await launchNextSearch();
+    if (hasAnyGlobalVerification(await getAllRuns())) {
+      await setRunState({ ...resumedState, phase: 'waiting-verification' }, { makePrimary: !runId });
+    } else {
+      await launchNextSearch(resumedState.runId);
+    }
   } else if (resumeAction === 'start-profile-queue') {
     await startProfileQueue(resumedState);
   } else if (targetPhase === 'searching') {
@@ -1109,17 +1288,17 @@ async function resumeRun() {
           } catch {
             const tab = await createSearchTabNextToSource(resumedState, retryUrl, { active: true });
             if (tab?.id != null) {
-              await setRunState({ ...resumedState, searchTabId: tab.id, searchTabIds: [tab.id], searchTabQueries: { [tab.id]: retryIndex } });
+              await setRunState({ ...resumedState, searchTabId: tab.id, searchTabIds: [tab.id], searchTabQueries: { [tab.id]: retryIndex } }, { makePrimary: !runId });
             }
           }
         } else if ((resumedState.nextQueryIndex || 0) < (resumedState.queries || []).length) {
-          await launchNextSearch();
+          await launchNextSearch(resumedState.runId);
         } else {
           await startProfileQueue(resumedState);
         }
       }
     } else if ((resumedState.nextQueryIndex || 0) < (resumedState.queries || []).length) {
-      await launchNextSearch();
+      await launchNextSearch(resumedState.runId);
     } else {
       await startProfileQueue(resumedState);
     }
@@ -1128,20 +1307,22 @@ async function resumeRun() {
       if (resumedState.profileIndex + 1 < (resumedState.profileLinks || []).length) {
         await openNextProfile(resumedState);
       } else {
-        await finishRun('complete');
+        await finishRun(resumedState.runId, 'complete');
       }
     }
   }
-  return { resumed: true, state: await getRunState() };
+  return { resumed: true, state: await getRunState(resumedState.runId) };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'GET_SEARCH_PAGE_CONTEXT') {
     enqueueStateOperation(async () => {
-      const state = await getRunState();
       const tabId = sender.tab?.id;
       const pageUrl = new URL(message.url || 'https://invalid.example');
       const marker = new URLSearchParams(pageUrl.hash.slice(1));
+      const markerRunId = marker.get('dmf-run');
+      const state = (await findRunBySearchTabId(tabId)) ||
+        (markerRunId ? await getRunState(markerRunId) : await getRunState());
       const queryIndex = state.searchTabQueries?.[tabId];
       const expectedUrl = Number.isInteger(queryIndex) ? new URL(buildSearchUrl(state.domain, state.queries[queryIndex], state.linkedIn, state.rawQueries)) : null;
       const isTrackedTab = tabId != null && (state.searchTabId === tabId || (state.searchTabIds || []).includes(tabId));
@@ -1169,8 +1350,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === 'FORCE_NEXT_PROFILE') {
     enqueueStateOperation(async () => {
-      const state = await getRunState();
+      const state = await getRunState(message.runId || null);
       if (!state.running || state.phase !== 'opening-profiles' || (state.profileTabIds || []).length >= MAX_PROFILE_TABS) return { opened: false };
+      await chrome.alarms.clear(profileAlarmName(state.runId));
       await chrome.alarms.clear(NEXT_PROFILE_ALARM);
       const logged = { ...state, logs: appendLog(state.logs, 'info', 'Opening next profile early') };
       await openNextProfile(logged);
@@ -1193,24 +1375,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'STOP_SEARCH_RUN') {
-    enqueueStateOperation(() => finishRun('stopped')).then(state => sendResponse({ stopped: true, state }));
+    enqueueStateOperation(async () => {
+      if (message.all === true) {
+        const stoppedRuns = await stopAllRuns('stopped');
+        return { stopped: true, count: stoppedRuns.length, state: await getRunState() };
+      }
+      let targetRunId = message.runId || null;
+      if (!targetRunId && sender.tab?.id != null) {
+        const tabRun = (await findRunBySearchTabId(sender.tab.id)) || (await findRunBySourceTabId(sender.tab.id));
+        if (tabRun?.runId) targetRunId = tabRun.runId;
+      }
+      const state = await finishRun(targetRunId, 'stopped');
+      return { stopped: true, state };
+    }).then(sendResponse);
     return true;
   }
   if (message?.type === 'PAUSE_SEARCH_RUN') {
-    enqueueStateOperation(() => pauseRun()).then(sendResponse).catch(error => sendResponse({ paused: false, error: String(error) }));
+    enqueueStateOperation(() => pauseRun(message.runId || null)).then(sendResponse).catch(error => sendResponse({ paused: false, error: String(error) }));
     return true;
   }
   if (message?.type === 'RESUME_SEARCH_RUN') {
-    enqueueStateOperation(() => resumeRun()).then(sendResponse).catch(error => sendResponse({ resumed: false, error: String(error) }));
+    enqueueStateOperation(() => resumeRun(message.runId || null)).then(sendResponse).catch(error => sendResponse({ resumed: false, error: String(error) }));
     return true;
   }
   if (message?.type === 'GET_RUN_STATE') {
     getRunState(message.runId || null).then(sendResponse);
     return true;
   }
+  if (message?.type === 'GET_ACTIVE_RUNS') {
+    Promise.all([getActiveRuns(), getAllRuns(), getRunState()])
+      .then(([runs, allRuns, primaryRun]) => sendResponse({ runs, allRuns, primaryRun }))
+      .catch(error => sendResponse({ runs: [], allRuns: {}, primaryRun: emptyRunState(), error: String(error) }));
+    return true;
+  }
   if (message?.type === 'OPEN_MONITOR_WINDOW') {
     enqueueStateOperation(async () => {
-      const state = await getRunState(message.runId || null);
+      let targetRunId = message.runId || null;
+      if (!targetRunId && sender.tab?.id != null) {
+        const tabRun = (await findRunBySearchTabId(sender.tab.id)) || (await findRunBySourceTabId(sender.tab.id));
+        if (tabRun?.runId) targetRunId = tabRun.runId;
+      }
+      const state = await getRunState(targetRunId);
       const monitorWindowId = await openMonitorWindow(state, { focus: true, forceNew: Boolean(message.forceNew) });
       if (Number.isInteger(monitorWindowId) && monitorWindowId !== state.monitorWindowId) {
         await updateRunById(state.runId, s => ({ ...s, monitorWindowId }), { preserveTask: true });
@@ -1231,7 +1436,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === 'FOCUS_SEARCH_TAB') {
     enqueueStateOperation(async () => {
-      const state = await getRunState();
+      const state = await getRunState(message.runId || null);
       const targetTabId = state.verificationTabs?.[0] ?? state.searchTabId ?? state.searchTabIds?.[0] ?? null;
       if (!Number.isInteger(targetTabId)) return { focused: false };
       const tab = await chrome.tabs.update(targetTabId, { active: true });
@@ -1276,16 +1481,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         : exportRowsToText(buildExportRows(state), state?.domain);
       const tab = await createBrowserTab(state, { url: aiConfig.url, active: true });
       if (tab?.id != null) {
-        await chrome.storage.local.set({
-          [PENDING_AI_KEY]: {
-            tabId: tab.id,
-            targetOrigin: new URL(aiConfig.url).origin,
-            skillName: aiConfig.skillName,
-            dataText,
-            runId: state.runId || null,
-            createdAt: Date.now()
-          }
-        });
+        const storedPending = await chrome.storage.local.get({ [PENDING_AI_KEY]: {} });
+        const existingMap = storedPending[PENDING_AI_KEY] && !storedPending[PENDING_AI_KEY].tabId
+          ? { ...storedPending[PENDING_AI_KEY] }
+          : {};
+        existingMap[tab.id] = {
+          tabId: tab.id,
+          targetOrigin: new URL(aiConfig.url).origin,
+          skillName: aiConfig.skillName,
+          dataText,
+          runId: state.runId || null,
+          createdAt: Date.now()
+        };
+        await chrome.storage.local.set({ [PENDING_AI_KEY]: existingMap });
       }
       if (chrome.windows?.update && Number.isInteger(tab?.windowId)) {
         await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
@@ -1303,11 +1511,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     enqueueStateOperation(async () => {
       const tabId = sender.tab?.id;
       const stored = await chrome.storage.local.get({ [PENDING_AI_KEY]: null });
-      const pending = stored[PENDING_AI_KEY];
+      const rawPending = stored[PENDING_AI_KEY];
+      const pending = rawPending?.tabId === tabId
+        ? rawPending
+        : (rawPending && tabId != null ? rawPending[tabId] : null);
       if (!pending || pending.tabId !== tabId) return { active: false };
       if (Date.now() - (pending.createdAt || 0) > 180000) {
-        await chrome.storage.local.remove?.(PENDING_AI_KEY).catch?.(() => undefined);
-        await chrome.storage.local.set({ [PENDING_AI_KEY]: null });
+        if (rawPending?.tabId === tabId) {
+          await chrome.storage.local.set({ [PENDING_AI_KEY]: {} });
+        } else if (rawPending && typeof rawPending === 'object') {
+          const nextMap = { ...rawPending };
+          delete nextMap[tabId];
+          await chrome.storage.local.set({ [PENDING_AI_KEY]: nextMap });
+        }
         return { active: false };
       }
       return {
@@ -1323,9 +1539,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     enqueueStateOperation(async () => {
       const tabId = sender.tab?.id;
       const stored = await chrome.storage.local.get({ [PENDING_AI_KEY]: null });
-      const pending = stored[PENDING_AI_KEY];
+      const rawPending = stored[PENDING_AI_KEY];
+      const pending = rawPending?.tabId === tabId
+        ? rawPending
+        : (rawPending && tabId != null ? rawPending[tabId] : null);
       if (pending?.tabId === tabId && (message.done || message.failed)) {
-        await chrome.storage.local.set({ [PENDING_AI_KEY]: null });
+        if (rawPending?.tabId === tabId) {
+          await chrome.storage.local.set({ [PENDING_AI_KEY]: {} });
+        } else if (rawPending && typeof rawPending === 'object') {
+          const nextMap = { ...rawPending };
+          delete nextMap[tabId];
+          await chrome.storage.local.set({ [PENDING_AI_KEY]: nextMap });
+        }
       }
       const runId = message.runId || pending?.runId;
       if (runId && message.message) {
@@ -1345,33 +1570,44 @@ chrome.alarms.onAlarm.addListener(alarm => {
     runBridgePollBurst();
     return;
   }
-  if (alarm.name !== NEXT_PROFILE_ALARM) return;
+  const isLegacyProfileAlarm = alarm.name === NEXT_PROFILE_ALARM;
+  const isRunProfileAlarm = alarm.name.startsWith(NEXT_PROFILE_ALARM_PREFIX);
+  if (!isLegacyProfileAlarm && !isRunProfileAlarm) return;
+  const runId = isRunProfileAlarm ? alarm.name.slice(NEXT_PROFILE_ALARM_PREFIX.length) : null;
   enqueueStateOperation(async () => {
-    const state = await getRunState();
+    const state = await getRunState(runId);
     if (!state.running || state.phase !== 'opening-profiles') return;
 
     if ((state.profileTabIds || []).length >= MAX_PROFILE_TABS) return;
     await openNextProfile(state);
-  }).catch(() => enqueueStateOperation(() => finishRun('error')));
+  }).catch(() => enqueueStateOperation(() => finishRun(runId, 'error')));
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
   enqueueStateOperation(async () => {
     const storedPending = await chrome.storage.local.get({ [PENDING_AI_KEY]: null });
-    if (storedPending[PENDING_AI_KEY]?.tabId === tabId) {
-      await chrome.storage.local.set({ [PENDING_AI_KEY]: null });
+    const rawPending = storedPending[PENDING_AI_KEY];
+    if (rawPending?.tabId === tabId) {
+      await chrome.storage.local.set({ [PENDING_AI_KEY]: {} });
+    } else if (rawPending && typeof rawPending === 'object' && rawPending[tabId]) {
+      const nextMap = { ...rawPending };
+      delete nextMap[tabId];
+      await chrome.storage.local.set({ [PENDING_AI_KEY]: nextMap });
     }
 
-    const state = await getRunState();
-    if (!state.running) return;
-    if (state.searchTabIds?.includes(tabId) || state.searchTabId === tabId) {
+    const searchRun = await findRunBySearchTabId(tabId);
+    if (searchRun?.running) {
+      const state = searchRun;
       const remaining = (state.searchTabIds || []).filter(id => id !== tabId);
+      const hadVerification = (state.verificationTabs || []).includes(tabId);
       const verificationTabs = (state.verificationTabs || []).filter(id => id !== tabId);
       const pendingNextSearchTabs = (state.pendingNextSearchTabs || []).filter(id => id !== tabId);
       const queryIndex = state.searchTabQueries?.[tabId];
       const queryLabel = Number.isInteger(queryIndex) ? state.queries?.[queryIndex] : '';
       const nextTabQueries = { ...(state.searchTabQueries || {}) };
       delete nextTabQueries[tabId];
+      const hasOtherVerification = hasAnyGlobalVerification(await getAllRuns(), state.runId);
+      const hasGlobalVerification = verificationTabs.length > 0 || hasOtherVerification;
       const nextState = {
         ...state,
         searchTabId: state.searchTabId === tabId ? (remaining[0] ?? null) : state.searchTabId,
@@ -1379,39 +1615,47 @@ chrome.tabs.onRemoved.addListener(tabId => {
         searchTabQueries: nextTabQueries,
         queriesCompleted: Number.isInteger(queryIndex) ? state.queriesCompleted + 1 : state.queriesCompleted,
         verificationTabs,
-        pendingNextSearchTabs: verificationTabs.length ? pendingNextSearchTabs : [],
-        phase: state.paused ? 'paused' : (verificationTabs.length ? 'waiting-verification' : 'searching'),
+        pendingNextSearchTabs: hasGlobalVerification ? pendingNextSearchTabs : [],
+        phase: state.paused ? 'paused' : (hasGlobalVerification ? 'waiting-verification' : 'searching'),
         logs: appendLog(
           state.logs,
           'warning',
           `Search tab closed manually${queryLabel ? ` ("${queryLabel}")` : ''}`
         )
       };
-      await setRunState(nextState);
-      if (nextState.paused || verificationTabs.length > 0) return;
+      await setRunState(nextState, { makePrimary: false });
+      if (hadVerification && !hasGlobalVerification) {
+        await resumeAllRunsWaitingForVerification();
+      }
+      if (nextState.paused || hasGlobalVerification) return;
       if (pendingNextSearchTabs.length > 0) {
-        await advanceReadySearchTabs(pendingNextSearchTabs);
+        await advanceReadySearchTabs(state.runId, pendingNextSearchTabs);
       } else if (nextState.nextQueryIndex < nextState.queries.length && !remaining.length && !nextState.waitingNextDelay) {
-        await launchNextSearch();
+        await launchNextSearch(state.runId);
       } else if (nextState.nextQueryIndex >= nextState.queries.length && !remaining.length && !Object.keys(nextTabQueries).length) {
         await startProfileQueue(nextState);
       }
-    } else if ((state.phase === 'opening-profiles' || (state.phase === 'paused' && state.pausedFromPhase === 'opening-profiles')) && state.profileTabIds?.includes(tabId)) {
+      return;
+    }
+
+    const profileRun = await findRunByProfileTabId(tabId);
+    if (profileRun?.running && (profileRun.phase === 'opening-profiles' || (profileRun.phase === 'paused' && profileRun.pausedFromPhase === 'opening-profiles'))) {
+      const state = profileRun;
       const openedAt = state.profileTabOpenedAt?.[tabId] || Date.now();
       const profileTabIds = state.profileTabIds.filter(id => id !== tabId);
       const profileTabOpenedAt = { ...(state.profileTabOpenedAt || {}) };
       delete profileTabOpenedAt[tabId];
       const nextState = { ...state, profileTabIds, profileTabOpenedAt };
-      await setRunState(nextState);
+      await setRunState(nextState, { makePrimary: false });
       if (state.phase === 'paused') return;
       if (nextState.profileIndex >= nextState.profileLinks.length - 1) {
-        return finishRun('complete');
+        return finishRun(state.runId, 'complete');
       }
       const remainingDelay = Math.max(0, randomDelayMs(15, 30) - (Date.now() - openedAt));
       if (remainingDelay === 0) await openNextProfile(nextState);
-      else await scheduleNextProfile(remainingDelay);
+      else await scheduleNextProfile(state.runId, remainingDelay);
     }
-  }).catch(() => enqueueStateOperation(() => finishRun('error')));
+  }).catch(() => enqueueStateOperation(() => finishRun(null, 'error')));
 });
 
 if (chrome.windows?.onRemoved?.addListener) {
@@ -1421,9 +1665,9 @@ if (chrome.windows?.onRemoved?.addListener) {
       if (stored.settingsWindowId === windowId) {
         await chrome.storage.local.set({ settingsWindowId: null });
       }
-      const state = await getRunState();
-      if (state.monitorWindowId === windowId) {
-        await setRunState({ ...state, monitorWindowId: null }, { preserveTask: true });
+      const monitorRun = await findRunByMonitorWindowId(windowId);
+      if (monitorRun?.runId) {
+        await updateRunById(monitorRun.runId, s => ({ ...s, monitorWindowId: null }), { preserveTask: true });
       }
     }).catch(() => undefined);
   });
@@ -1473,8 +1717,8 @@ let bridgeBurstActive = false;
 
 async function pollOrchestratorBridgeOnce(bridgeUrl = DEFAULT_BRIDGE_URL) {
   if (typeof fetch !== 'function') return false;
-  const state = await getRunState();
-  if (state.running) return false;
+  const { enabled } = await chrome.storage.local.get({ enabled: true });
+  if (enabled === false) return false;
   let timer = null;
   try {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;

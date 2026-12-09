@@ -211,32 +211,29 @@ const start = (h, queries = ['owner', 'CEO', 'founder', 'director'], extra = {})
   h.message({ type: 'START_SEARCH_RUN', domain: 'www.example.com', queries, sourceTabId: 7, sourceWindowId: 1, ...extra }, 7, 1);
 const results = (h, id, links, records) =>
   h.message({ type: 'GOOGLE_RESULTS_READY', links, records }, id);
+const lastSearchTabId = h => h.state().searchTabId;
 
-test('focuses Google search tab first then shows log window, and types subsequent queries immediately in the same search tab with no artificial delay', async () => {
+test('opens dedicated Google search window first then shows log window, and types subsequent queries immediately in the same search tab with no artificial delay', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner', 'CEO', 'founder', 'director'], { openLinkedInProfiles: true });
 
-  // Order on start: focus Google search tab next to source tab (index 3, active: true), then open log window.
-  assert.equal(h.created.length, 1);
-  assert.equal(h.created[0].windowId, 1);
-  assert.equal(h.created[0].index, 3);
-  assert.equal(h.created[0].active, true);
-  assert.match(h.created[0].url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
-
-  assert.equal(h.createdWindows.length, 1);
-  assert.match(h.createdWindows[0].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
-  assert.equal(h.createdWindows[0].width, 1120);
-  assert.equal(h.createdWindows[0].height, 820);
+  // Order on start: dedicated normal search window first, then dedicated log window.
+  assert.equal(h.createdWindows.length, 2);
+  assert.equal(h.createdWindows[0].type, 'normal');
   assert.equal(h.createdWindows[0].focused, true);
+  assert.match(h.createdWindows[0].url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
 
-  const searchTabId = h.created[0].id;
-  const focusIdx = h.eventOrder.findIndex(e => e.type === 'windows.update' && e.id === 1 && e.focused === true);
-  const logIdx = h.eventOrder.findIndex(e => e.type === 'windows.create');
-  assert.ok(focusIdx !== -1 && logIdx > focusIdx);
+  assert.match(h.createdWindows[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
+  assert.equal(h.createdWindows[1].width, 1120);
+  assert.equal(h.createdWindows[1].height, 820);
+  assert.equal(h.createdWindows[1].focused, true);
+
+  const searchTabId = h.createdWindows[0].tabs[0].id;
+  assert.equal(h.state().searchTabId, searchTabId);
 
   // Advancing time without query 0 finishing must NOT send next query.
   await h.advance(5000);
-  assert.equal(h.created.length, 1);
+  assert.equal(h.createdWindows.length, 2);
   assert.equal(h.sentMessages.length, 0);
 
   // Query 0 completes -> tab is NOT closed; rows saved; immediately types query 1 into search bar (0ms delay).
@@ -254,7 +251,7 @@ test('focuses Google search tab first then shows log window, and types subsequen
   assert.equal(queryMsgs1[0].id, searchTabId);
   assert.equal(queryMsgs1[0].message.queryText, 'example.com CEO');
   assert.equal(queryMsgs1[0].time, 5000);
-  assert.equal(h.created.length, 1);
+  assert.equal(h.createdWindows.length, 2);
 
   // Google search bar submit reloads without #dmf-run hash — GET_SEARCH_PAGE_CONTEXT still recognizes the same tab.
   const ctx1 = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/search?q=example.com%20CEO' }, searchTabId, 1);
@@ -275,20 +272,20 @@ test('focuses Google search tab first then shows log window, and types subsequen
   await results(h, searchTabId, []);
   assert.deepEqual(h.removed, [searchTabId]);
   assert.equal(h.state().phase, 'opening-profiles');
-  assert.equal(h.created.length, 2);
-  assert.equal(h.created[1].windowId, 1);
-  assert.equal(h.created[1].active, false);
-  assert.equal(h.created[1].url, alice);
+  assert.equal(h.created.length, 1);
+  assert.equal(h.created[0].windowId, 1);
+  assert.equal(h.created[0].active, false);
+  assert.equal(h.created[0].url, alice);
 });
 
 test('falls back to tabs.update on the same search tab if search bar message fails', async () => {
   const h = harness({ withRuntimeGetUrl: true, nextQueryBarHandler: () => ({ ok: false }) });
   await start(h, ['owner', 'CEO']);
-  const searchTabId = h.created[0].id;
+  const searchTabId = lastSearchTabId(h);
 
   await results(h, searchTabId, []);
 
-  assert.equal(h.created.length, 1);
+  assert.equal(h.createdWindows.length, 2);
   assert.equal(h.updatedTabs.length, 1);
   assert.equal(h.updatedTabs[0].id, searchTabId);
   assert.match(h.updatedTabs[0].url, /example\.com%20CEO#dmf-run=.+&dmf-query=1$/);
@@ -297,19 +294,20 @@ test('falls back to tabs.update on the same search tab if search bar message fai
 test('each new run opens a brand new log window instead of reusing the previous run window', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner']);
-  const firstLogWinId = h.createdWindows[0].id;
-  await results(h, h.created[0].id, []);
+  const firstLogWinId = h.state().monitorWindowId;
+  await results(h, lastSearchTabId(h), []);
 
   await h.message({ type: 'START_SEARCH_RUN', domain: 'second.example', queries: ['founder'], sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
-  assert.equal(h.createdWindows.length, 2);
-  assert.notEqual(h.createdWindows[1].id, firstLogWinId);
-  assert.match(h.createdWindows[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
+  const logWins = h.createdWindows.filter(w => String(w.url).includes('monitor.html'));
+  assert.equal(logWins.length, 2);
+  assert.notEqual(logWins[1].id, firstLogWinId);
+  assert.match(logWins[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
 });
 
 test('Stop closes open search tab immediately and ignores late results', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h);
-  const searchTabId = h.created[0].id;
+  const searchTabId = lastSearchTabId(h);
 
   await h.message({ type: 'STOP_SEARCH_RUN' });
   await h.advance(5000);
@@ -323,7 +321,7 @@ test('Stop closes open search tab immediately and ignores late results', async (
 test('verification retains its tab, supports FOCUS_SEARCH_TAB, and resumes next query in search bar after completion', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner', 'CEO']);
-  const searchTabId = h.created[0].id;
+  const searchTabId = lastSearchTabId(h);
 
   const sorryCtx = await h.message({ type: 'GET_SEARCH_PAGE_CONTEXT', url: 'https://www.google.com/sorry/index?continue=https://www.google.com/search' }, searchTabId, 1);
   assert.equal(sorryCtx.activeSearch, true);
@@ -351,10 +349,10 @@ test('openLinkedInProfiles=false completes cleanly without opening Google Sheets
   const h = harness({ withRuntimeGetUrl: true });
   await h.message({ type: 'START_SEARCH_RUN', domain: 'example.com', queries: ['owner'], openLinkedInProfiles: false, sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
   const link = 'https://www.linkedin.com/in/alice/';
-  await results(h, h.created[0].id, [link], [{ link, heading: 'Chris Marais - Head of Marketing & Communications', div1: 'Founder', div2: 'Company description' }]);
+  await results(h, lastSearchTabId(h), [link], [{ link, heading: 'Chris Marais - Head of Marketing & Communications', div1: 'Founder', div2: 'Company description' }]);
   await h.flush();
 
-  assert.equal(h.created.length, 1);
+  assert.equal(h.created.length, 0);
   assert.equal(h.created.some(t => String(t.url).includes('sheets.new')), false);
   assert.equal(h.state().running, false);
   assert.equal(h.state().phase, 'complete');
@@ -383,7 +381,7 @@ test('settings window opens and reuses settings.html and AI config stores skill 
 
   await start(h, ['owner']);
   const link = 'https://www.linkedin.com/in/alice/';
-  await results(h, h.created[0].id, [link], [{ link, div1: 'Owner', div2: 'Acme' }]);
+  await results(h, lastSearchTabId(h), [link], [{ link, div1: 'Owner', div2: 'Acme' }]);
   const runId = h.state().runId;
 
   const opened = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
@@ -408,7 +406,7 @@ test('settings window opens and reuses settings.html and AI config stores skill 
 test('pause and resume halts searches cleanly and Stop while paused closes the search tab', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner', 'CEO', 'founder']);
-  const searchTabId = h.created[0].id;
+  const searchTabId = lastSearchTabId(h);
 
   // Pause while Query 0 is running, then Query 0 results arrive -> saved without advancing to Query 1.
   const paused = await h.message({ type: 'PAUSE_SEARCH_RUN' });
@@ -454,7 +452,7 @@ test('pause and resume halts searches cleanly and Stop while paused closes the s
 test('resume nudges active search tab when paused mid-query and falls back to re-navigating if tab cannot respond', async () => {
   const h = harness({ withRuntimeGetUrl: true });
   await start(h, ['owner', 'CEO']);
-  const searchTabId = h.created[0].id;
+  const searchTabId = lastSearchTabId(h);
 
   // Pause immediately while Query 0 is still active (no results yet -> resumeAction is null).
   await h.message({ type: 'PAUSE_SEARCH_RUN' });
@@ -795,4 +793,102 @@ test('closing the CAPTCHA tab manually resumes other tabs that were paused waiti
   assert.equal(nextQueryMsgs.length, 1);
   assert.equal(nextQueryMsgs[0].id, 302);
   assert.equal(nextQueryMsgs[0].message.queryText, 'example.com q2');
+});
+
+test('multiple simultaneous runs each have isolated search windows, log windows, logs, data, and controls', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+
+  const runA = await h.message({
+    type: 'START_SEARCH_RUN',
+    domain: 'alpha.com',
+    queries: ['CEO', 'CMO'],
+    sourceTabId: 7,
+    sourceWindowId: 1
+  }, 7, 1);
+  const runB = await h.message({
+    type: 'START_SEARCH_RUN',
+    domain: 'beta.com',
+    queries: ['Founder', 'Director'],
+    sourceTabId: 8,
+    sourceWindowId: 1
+  }, 8, 1);
+
+  assert.equal(runA.started, true);
+  assert.equal(runB.started, true);
+  assert.notEqual(runA.runId, runB.runId);
+  assert.notEqual(runA.monitorWindowId, runB.monitorWindowId);
+
+  const stateA0 = await h.message({ type: 'GET_RUN_STATE', runId: runA.runId });
+  const stateB0 = await h.message({ type: 'GET_RUN_STATE', runId: runB.runId });
+  assert.notEqual(stateA0.searchWindowId, stateB0.searchWindowId);
+  assert.notEqual(stateA0.searchTabId, stateB0.searchTabId);
+
+  // Pause Run A -> Run B keeps running and completes independently!
+  await h.message({ type: 'PAUSE_SEARCH_RUN', runId: runA.runId });
+  assert.equal((await h.message({ type: 'GET_RUN_STATE', runId: runA.runId })).phase, 'paused');
+  assert.equal((await h.message({ type: 'GET_RUN_STATE', runId: runB.runId })).phase, 'searching');
+
+  const bob = 'https://www.linkedin.com/in/bob-beta/';
+  await results(h, stateB0.searchTabId, [bob], [{ link: bob, heading: 'Bob - Founder', div1: 'Founder', div2: 'Beta' }]);
+  assert.equal(h.sentMessages.filter(m => m.id === stateB0.searchTabId && m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 1);
+  await results(h, stateB0.searchTabId, []);
+
+  const stateBDone = await h.message({ type: 'GET_RUN_STATE', runId: runB.runId });
+  assert.equal(stateBDone.phase, 'complete');
+  assert.deepEqual(stateBDone.profileLinks, [bob]);
+  assert.ok(h.removedWindows.includes(stateB0.searchWindowId));
+  assert.equal(h.removedWindows.includes(stateA0.searchWindowId), false);
+
+  // Run A is still paused with 0 profiles (completely isolated from Run B).
+  const stateAStillPaused = await h.message({ type: 'GET_RUN_STATE', runId: runA.runId });
+  assert.equal(stateAStillPaused.phase, 'paused');
+  assert.deepEqual(stateAStillPaused.profileLinks, []);
+});
+
+test('cross-run CAPTCHA pauses another simultaneous run after extracting its current page, then resumes it once solved', async () => {
+  const h = harness({ withRuntimeGetUrl: true });
+  const runA = await h.message({ type: 'START_SEARCH_RUN', domain: 'alpha.com', queries: ['CEO', 'CMO'], sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+  const runB = await h.message({ type: 'START_SEARCH_RUN', domain: 'beta.com', queries: ['Founder', 'VP'], sourceTabId: 8, sourceWindowId: 1 }, 8, 1);
+
+  const tabA = (await h.message({ type: 'GET_RUN_STATE', runId: runA.runId })).searchTabId;
+  const tabB = (await h.message({ type: 'GET_RUN_STATE', runId: runB.runId })).searchTabId;
+
+  // Run A hits CAPTCHA.
+  await h.message({ type: 'GOOGLE_RESULTS_READY', verificationRequired: true }, tabA);
+  assert.equal((await h.message({ type: 'GET_RUN_STATE', runId: runA.runId })).phase, 'waiting-verification');
+
+  // Run B finishes its current page -> extracts links, saves them, and pauses before moving to query 2!
+  const bob = 'https://www.linkedin.com/in/bob/';
+  const resB = await results(h, tabB, [bob], [{ link: bob, heading: 'Bob', div1: 'Founder', div2: 'Beta' }]);
+  assert.equal(resB.pausedForVerification, true);
+  assert.deepEqual((await h.message({ type: 'GET_RUN_STATE', runId: runB.runId })).profileLinks, [bob]);
+  assert.equal(h.sentMessages.filter(m => m.id === tabB && m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 0);
+
+  // Run A solves CAPTCHA -> BOTH Run A and Run B immediately advance to their next queries!
+  const alice = 'https://www.linkedin.com/in/alice/';
+  await results(h, tabA, [alice], [{ link: alice, heading: 'Alice', div1: 'CEO', div2: 'Alpha' }]);
+  assert.equal(h.sentMessages.filter(m => m.id === tabA && m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 1);
+  assert.equal(h.sentMessages.filter(m => m.id === tabB && m.message?.type === 'RUN_NEXT_GOOGLE_QUERY').length, 1);
+});
+
+test('enabled=false blocks starting runs and STOP_SEARCH_RUN with all=true stops all active runs, while showFloatingButton=false allows runs', async () => {
+  const h = harness({ withRuntimeGetUrl: true, initialStorage: { enabled: true, showFloatingButton: false } });
+
+  // showFloatingButton=false does NOT disable extension functionality.
+  const run1 = await h.message({ type: 'START_SEARCH_RUN', domain: 'alpha.com', queries: ['CEO'], sourceTabId: 7, sourceWindowId: 1 }, 7, 1);
+  const run2 = await h.message({ type: 'START_SEARCH_RUN', domain: 'beta.com', queries: ['CMO'], sourceTabId: 8, sourceWindowId: 1 }, 8, 1);
+  assert.equal(run1.started, true);
+  assert.equal(run2.started, true);
+
+  // Toggling Extension OFF stops all active runs and blocks new runs.
+  await h.setStorage({ enabled: false });
+  const stoppedAll = await h.message({ type: 'STOP_SEARCH_RUN', all: true });
+  assert.equal(stoppedAll.stopped, true);
+  assert.equal(stoppedAll.count, 2);
+  assert.equal((await h.message({ type: 'GET_RUN_STATE', runId: run1.runId })).phase, 'stopped');
+  assert.equal((await h.message({ type: 'GET_RUN_STATE', runId: run2.runId })).phase, 'stopped');
+
+  const blocked = await h.message({ type: 'START_SEARCH_RUN', domain: 'gamma.com', queries: ['CEO'], sourceTabId: 9, sourceWindowId: 1 }, 9, 1);
+  assert.equal(blocked.started, false);
+  assert.match(blocked.error, /turned off/i);
 });

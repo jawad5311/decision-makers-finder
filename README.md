@@ -5,9 +5,10 @@ This Manifest V3 browser extension and orchestrator toolkit collects LinkedIn de
 ## Manual Extension Workflow
 
 1. Open any website and click **Start Search** (floating button on the page or in the extension popup).
-2. The extension opens a Google search tab right next to your starting tab and opens a **Log Window** (`1120 × 820`) showing live activity logs and the collected table (`profile url`, `heading`, `title`, `description`).
-3. All configured queries run sequentially in that single Google search tab immediately as each page finishes loading (no extra delay between queries).
-   - If Google requests verification/CAPTCHA, the tab stays open so you can click **Show Search Tab**, complete verification, and continue automatically.
+   - Use the **Extension** switch in the popup to enable/disable extension functionality (turning it off stops all active runs), and the **Floating Button** switch underneath it to show or hide the floating page button without stopping the extension.
+2. Each run gets its own isolated environment — its own dedicated Google search window and its own **Log Window** (`1120 × 820`) showing live activity logs and the collected table (`profile url`, `heading`, `title`, `description`) — so you can run multiple searches simultaneously.
+3. All configured queries run sequentially in that run's Google search window immediately as each page finishes loading (no extra delay between queries).
+   - If Google requests verification/CAPTCHA on any tab, other active tabs/runs still finish extracting their current page and pause advancing until the CAPTCHA is solved, then resume automatically.
 4. Click **Settings…** to configure **Search Queries**, **Excluded Domains**, **AI Chat URL** (fallback: [`ai-url.txt`](ai-url.txt)), and **Skill Name**.
 5. Click **Copy Data** or **Analyze Data** in the Log Window to send the collected CSV to your configured AI chat.
 

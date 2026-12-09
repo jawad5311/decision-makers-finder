@@ -1,4 +1,5 @@
 const RUN_STATE_KEY = 'decisionMakerRunState';
+const RUNS_STORE_KEY = 'decisionMakerRuns';
 const RUN_HISTORY_KEY = 'decisionMakerRunHistory';
 const EXPORT_TEXT_KEY = 'decisionMakerExportText';
 
@@ -272,17 +273,19 @@ function renderBanner(state) {
     return;
   }
   if (state.phase === 'paused') {
-    if (state.pausedFromPhase === 'opening-profiles' && totalProfiles) {
-      const opened = Math.min((state.profileIndex || 0) + 1, totalProfiles);
-      return { pct: Math.max(10, Math.round((opened / totalProfiles) * 100)), tone: 'warning' };
-    }
-    const pct = totalQueries ? Math.max(8, Math.round((completedQueries / totalQueries) * 100)) : 0;
-    return { pct, tone: 'warning' };
+    inlineBanner.dataset.tone = 'warning';
+    inlineBannerText.textContent = 'Search paused. Click Resume to continue.';
+    showSearchWinBtn.hidden = true;
+    inlineBanner.classList.add('visible');
+    return;
   }
   if (state.phase === 'waiting-verification') {
+    const hasOwnCaptcha = (state.verificationTabs || []).length > 0;
     inlineBanner.dataset.tone = 'warning';
-    inlineBannerText.textContent = 'Google requested verification in an open search tab. Complete it there to continue.';
-    showSearchWinBtn.hidden = false;
+    inlineBannerText.textContent = hasOwnCaptcha
+      ? 'Google requested verification in an open search tab. Complete it there to continue.'
+      : 'Paused while waiting for Google verification in another tab. Will continue automatically once solved.';
+    showSearchWinBtn.hidden = !hasOwnCaptcha;
     inlineBanner.classList.add('visible');
     return;
   }
@@ -292,6 +295,9 @@ function renderBanner(state) {
 
 function renderState(state) {
   currentState = state || { running: false, phase: 'idle', logs: [], profileLinks: [], records: [], savedRows: [] };
+  document.title = currentState.domain
+    ? `${currentState.domain} — Decision Makers Finder`
+    : 'Decision Makers Finder — Activity';
   const rows = buildRowsFromState(currentState);
   const running = currentState.running === true;
   const searchInFlight = running && ['searching', 'waiting-verification'].includes(currentState.phase);
@@ -366,19 +372,23 @@ openSettingsBtn.addEventListener('click', () => {
 
 pauseResumeBtn.addEventListener('click', () => {
   const isPaused = currentState.paused === true || currentState.phase === 'paused';
-  chrome.runtime.sendMessage({ type: isPaused ? 'RESUME_SEARCH_RUN' : 'PAUSE_SEARCH_RUN' });
+  const runId = currentState.runId || lockedRunId || undefined;
+  chrome.runtime.sendMessage({ type: isPaused ? 'RESUME_SEARCH_RUN' : 'PAUSE_SEARCH_RUN', ...(runId ? { runId } : {}) });
 });
 
 stopBtn.addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'STOP_SEARCH_RUN' });
+  const runId = currentState.runId || lockedRunId || undefined;
+  chrome.runtime.sendMessage({ type: 'STOP_SEARCH_RUN', ...(runId ? { runId } : {}) });
 });
 
 showSearchWinBtn.addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'FOCUS_SEARCH_TAB' });
+  const runId = currentState.runId || lockedRunId || undefined;
+  chrome.runtime.sendMessage({ type: 'FOCUS_SEARCH_TAB', ...(runId ? { runId } : {}) });
 });
 
 forceNextBtn.addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'FORCE_NEXT_PROFILE' });
+  const runId = currentState.runId || lockedRunId || undefined;
+  chrome.runtime.sendMessage({ type: 'FORCE_NEXT_PROFILE', ...(runId ? { runId } : {}) });
 });
 
 copyDataBtn.addEventListener('click', async () => {
@@ -438,9 +448,10 @@ chrome.storage.onChanged.addListener(changes => {
     exportText = changes[EXPORT_TEXT_KEY].newValue || '';
   }
   if (lockedRunId) {
+    const fromRuns = changes[RUNS_STORE_KEY]?.newValue?.[lockedRunId];
     const fromHistory = changes[RUN_HISTORY_KEY]?.newValue?.[lockedRunId];
     const fromState = changes[RUN_STATE_KEY]?.newValue?.runId === lockedRunId ? changes[RUN_STATE_KEY].newValue : null;
-    const updated = fromHistory || fromState;
+    const updated = fromRuns || fromHistory || fromState;
     if (updated) renderState(updated);
     return;
   }
@@ -459,12 +470,13 @@ window.addEventListener('focus', () => {
 document.addEventListener('DOMContentLoaded', async () => {
   const stored = await chrome.storage.local.get({
     [RUN_STATE_KEY]: { running: false, phase: 'idle', logs: [], profileLinks: [], records: [], savedRows: [] },
+    [RUNS_STORE_KEY]: {},
     [RUN_HISTORY_KEY]: {},
     [EXPORT_TEXT_KEY]: ''
   });
   exportText = stored[EXPORT_TEXT_KEY] || '';
   const initialState = lockedRunId
-    ? (stored[RUN_HISTORY_KEY]?.[lockedRunId] || (stored[RUN_STATE_KEY]?.runId === lockedRunId ? stored[RUN_STATE_KEY] : stored[RUN_STATE_KEY]))
+    ? (stored[RUNS_STORE_KEY]?.[lockedRunId] || stored[RUN_HISTORY_KEY]?.[lockedRunId] || stored[RUN_STATE_KEY])
     : stored[RUN_STATE_KEY];
   renderState(initialState);
   await refreshAiConfigBadge();
