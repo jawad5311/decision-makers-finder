@@ -894,8 +894,13 @@
     } catch {
       return;
     }
-    if (!job?.jobId || !job?.domain || !job?.callbackUrl) return;
     const statusEl = document.getElementById('dmf-bridge-status');
+    if (job?.alreadyClaimed === true) {
+      if (statusEl) statusEl.textContent = 'Job already started in background. Closing trigger tab…';
+      chrome.runtime.sendMessage({ type: 'CLOSE_ORCHESTRATOR_BRIDGE_TAB', url: location.href }).catch(() => undefined);
+      return;
+    }
+    if (!job?.jobId || !job?.domain || !job?.callbackUrl) return;
     if (statusEl) statusEl.textContent = 'Starting background search in Chrome…';
     try {
       const res = await chrome.runtime.sendMessage({

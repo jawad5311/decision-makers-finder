@@ -276,3 +276,55 @@ test('content.js still shows Start Search on beta.com while a separate run is ac
   assert.equal(h.elementsById.has('dmf-start-button'), true);
   assert.equal(h.elementsById.has('dmf-stop-button'), false);
 });
+
+test('content.js sends CLOSE_ORCHESTRATOR_BRIDGE_TAB when bridge payload has alreadyClaimed=true', async () => {
+  const parsedUrl = new URL('http://127.0.0.1:47832/dmf-bridge?jobId=job-dup');
+  const runtimeMessages = [];
+  const statusEl = { textContent: '' };
+  const payloadEl = { textContent: JSON.stringify({ alreadyClaimed: true, jobId: 'job-dup' }) };
+  const bridgeMeta = {};
+
+  const context = vm.createContext({
+    window: { addEventListener: () => {}, removeEventListener: () => {}, scrollTo: () => {} },
+    document: {
+      readyState: 'complete',
+      body: { innerText: '', appendChild: () => {} },
+      head: { appendChild: () => {} },
+      documentElement: { appendChild: () => {} },
+      getElementById: id => (id === 'dmf-job-payload' ? payloadEl : (id === 'dmf-bridge-status' ? statusEl : null)),
+      querySelector: sel => (sel.includes('dmf-orchestrator-bridge') ? bridgeMeta : null),
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', style: {}, setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {}, remove: () => {} }),
+      createElementNS: () => ({ setAttribute: () => {}, innerHTML: '' })
+    },
+    location: {
+      href: parsedUrl.href,
+      hostname: parsedUrl.hostname,
+      pathname: parsedUrl.pathname,
+      search: parsedUrl.search,
+      hash: parsedUrl.hash,
+      origin: parsedUrl.origin
+    },
+    URL,
+    URLSearchParams,
+    chrome: {
+      storage: {
+        local: { get: (_d, cb) => cb({ enabled: true, showFloatingButton: true, queries: ['owner'], blacklist: [], decisionMakerRunState: { running: false, phase: 'idle' }, decisionMakerRuns: {} }) },
+        onChanged: { addListener: () => {} }
+      },
+      runtime: {
+        sendMessage: async msg => { runtimeMessages.push(msg); return { closed: true }; },
+        onMessage: { addListener: () => {} }
+      }
+    },
+    Date,
+    setTimeout,
+    clearTimeout
+  });
+
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(runtimeMessages.some(m => m.type === 'CLOSE_ORCHESTRATOR_BRIDGE_TAB'), true);
+  assert.equal(runtimeMessages.some(m => m.type === 'START_ORCHESTRATED_RUN'), false);
+});

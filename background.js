@@ -1366,6 +1366,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch(error => sendResponse({ started: false, error: String(error) }));
     return true;
   }
+  if (message?.type === 'CLOSE_ORCHESTRATOR_BRIDGE_TAB') {
+    const tabId = sender.tab?.id;
+    const rawUrl = String(sender.tab?.url || message.url || '');
+    let isLocalBridge = false;
+    try {
+      const parsed = new URL(rawUrl);
+      isLocalBridge = parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+        parsed.pathname === '/dmf-bridge';
+    } catch {
+      isLocalBridge = false;
+    }
+    if (Number.isInteger(tabId) && isLocalBridge) {
+      chrome.tabs.remove(tabId).catch(() => undefined).finally(() => sendResponse({ closed: true }));
+    } else {
+      sendResponse({ closed: false });
+    }
+    return true;
+  }
   if (message?.type === 'START_SEARCH_RUN') {
     enqueueStateOperation(() => startRun(message, sender)).then(sendResponse).catch(error => sendResponse({ started: false, error: String(error) }));
     return true;
@@ -1673,13 +1692,25 @@ if (chrome.windows?.onRemoved?.addListener) {
   });
 }
 
+const startedOrchestratorJobs = new Set();
+
 async function startOrchestratedJob(job, sender = {}) {
   const safeJob = job || {};
   const callbackUrl = validateLocalCallbackUrl(safeJob.callbackUrl);
-  if (!callbackUrl || !safeJob.jobId) {
+  const jobId = String(safeJob.jobId || '').trim();
+  if (!callbackUrl || !jobId) {
     return { started: false, error: 'Invalid local orchestrator callback URL.' };
   }
   const triggerTabId = sender?.tab?.id ?? null;
+  const allRuns = await getAllRuns();
+  const existingRun = Object.values(allRuns).find(run => run?.orchestrator?.jobId === jobId) || null;
+  if (startedOrchestratorJobs.has(jobId) || existingRun) {
+    if (Number.isInteger(triggerTabId)) {
+      await chrome.tabs.remove(triggerTabId).catch(() => undefined);
+    }
+    return { started: false, duplicate: true, runId: existingRun?.runId || null };
+  }
+  startedOrchestratorJobs.add(jobId);
   const result = await startRun({
     domain: safeJob.domain,
     queries: Array.isArray(safeJob.queries) ? safeJob.queries : undefined,
@@ -1693,7 +1724,7 @@ async function startOrchestratedJob(job, sender = {}) {
       : (safeJob.windowState === 'normal' ? 'normal' : 'minimized'),
     openMonitor: Boolean(safeJob.openMonitor),
     orchestrator: {
-      jobId: String(safeJob.jobId),
+      jobId,
       token: String(safeJob.token || ''),
       callbackUrl
     }
@@ -1702,8 +1733,9 @@ async function startOrchestratedJob(job, sender = {}) {
     await chrome.tabs.remove(triggerTabId).catch(() => undefined);
   }
   if (!result?.started) {
+    startedOrchestratorJobs.delete(jobId);
     await notifyOrchestrator({
-      orchestrator: { jobId: String(safeJob.jobId), token: String(safeJob.token || ''), callbackUrl },
+      orchestrator: { jobId, token: String(safeJob.token || ''), callbackUrl },
       domain: cleanDomain(safeJob.domain),
       phase: 'error',
       savedRows: [],

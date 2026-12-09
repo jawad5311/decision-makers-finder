@@ -539,6 +539,14 @@ export async function runOrchestratedSearch(options) {
       };
     };
 
+    const claimJob = () => {
+      jobClaimed = true;
+      clearTimeout(claimReleaseTimer);
+      claimReleaseTimer = setTimeout(() => {
+        if (!handshakeDone) jobClaimed = false;
+      }, 10000);
+    };
+
     const server = http.createServer((req, res) => {
       const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
 
@@ -560,11 +568,7 @@ export async function runOrchestratedSearch(options) {
           res.end();
           return;
         }
-        jobClaimed = true;
-        clearTimeout(claimReleaseTimer);
-        claimReleaseTimer = setTimeout(() => {
-          if (!handshakeDone) jobClaimed = false;
-        }, 10000);
+        claimJob();
         console.error('[DMF] Extension service worker claimed job via /next-job.');
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: true, job: makeJobPayload(address.port) }));
@@ -581,9 +585,10 @@ export async function runOrchestratedSearch(options) {
         }
         if (handshakeDone || jobClaimed) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end('<!doctype html><html><body><p>Job already picked up by Decision Makers Finder extension.</p></body></html>');
+          res.end(buildBridgeHtml({ alreadyClaimed: true, jobId }));
           return;
         }
+        claimJob();
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(buildBridgeHtml(makeJobPayload(address.port)));
         return;

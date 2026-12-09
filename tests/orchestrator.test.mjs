@@ -86,6 +86,10 @@ test('run-search helpers normalize domains, parse CLI args, and safely embed bri
   const html = buildBridgeHtml({ jobId: 'j1', domain: 'a.com', note: '</script><img src=x>' });
   assert.match(html, /meta name="dmf-orchestrator-bridge" content="1"/);
   assert.equal(html.includes('</script><img'), false);
+
+  const alreadyClaimedHtml = buildBridgeHtml({ alreadyClaimed: true, jobId: 'j1' });
+  assert.match(alreadyClaimedHtml, /meta name="dmf-orchestrator-bridge" content="1"/);
+  assert.match(alreadyClaimedHtml, /"alreadyClaimed":true/);
 });
 
 test('findChromeProfileWithExtension locates the Chrome profile containing the unpacked extension', () => {

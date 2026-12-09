@@ -892,3 +892,42 @@ test('enabled=false blocks starting runs and STOP_SEARCH_RUN with all=true stops
   assert.equal(blocked.started, false);
   assert.match(blocked.error, /turned off/i);
 });
+
+test('duplicate START_ORCHESTRATED_RUN with same jobId opens only one window, closes trigger tab, and does not post error', async () => {
+  const h = harness({ withRuntimeGetUrl: true, withFetch: true });
+  const job = {
+    jobId: 'job-dup-1',
+    token: 'tok-dup',
+    callbackUrl: 'http://127.0.0.1:47832',
+    domain: 'example.com',
+    queries: ['CEO'],
+    windowState: 'minimized'
+  };
+
+  // First delivery (e.g., via /next-job poll) starts the run and opens 1 search window.
+  const first = await h.message({ type: 'START_ORCHESTRATED_RUN', job }, undefined, undefined);
+  assert.equal(first.started, true);
+  assert.equal(h.createdWindows.length, 1);
+
+  // Second delivery (e.g., via /dmf-bridge tab 7) is deduplicated: no second window, trigger tab 7 closed, no error event!
+  const second = await h.message({ type: 'START_ORCHESTRATED_RUN', job }, 7, 1);
+  assert.equal(second.started, false);
+  assert.equal(second.duplicate, true);
+  assert.equal(second.runId, first.runId);
+  assert.equal(h.createdWindows.length, 1);
+  assert.ok(h.removed.includes(7));
+
+  const events = h.fetchCalls
+    .filter(c => c.url === 'http://127.0.0.1:47832/event')
+    .map(c => JSON.parse(c.init.body));
+  assert.equal(events.some(e => e.event === 'error'), false);
+
+  // CLOSE_ORCHESTRATOR_BRIDGE_TAB closes local /dmf-bridge tabs and ignores non-bridge URLs.
+  const closed = await h.message({ type: 'CLOSE_ORCHESTRATOR_BRIDGE_TAB', url: 'http://127.0.0.1:47832/dmf-bridge?jobId=job-dup-1' }, 55, 1);
+  assert.equal(closed.closed, true);
+  assert.ok(h.removed.includes(55));
+
+  const ignored = await h.message({ type: 'CLOSE_ORCHESTRATOR_BRIDGE_TAB', url: 'https://example.com/' }, 56, 1);
+  assert.equal(ignored.closed, false);
+  assert.equal(h.removed.includes(56), false);
+});
