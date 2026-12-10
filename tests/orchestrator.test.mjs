@@ -391,7 +391,24 @@ test('normalizeChannelUrl, extractNameFromLinkedInUrl, and resolveContactName pa
   assert.equal(resolveRelevancy({ relevantTitle: 'Marketing Manager' }), 'Relevant');
 });
 
-test('appendEvaluatedRows inserts under single channel row and updates/inserts cleanly on multi-row channels', async () => {
+test('normalization and dedup recognize both channel name headers when moved', () => {
+  for (const name of ['Business Name', 'YouTube Channel Name']) {
+    const headers = ['First Name', 'Last Name', 'Website', 'LinkedIn', 'Unused', name];
+    const [row] = normalizeEvaluatedRows({
+      businessName: 'Example Channel',
+      confirmed: [{ person: 'Jane Doe', relevantTitle: 'CEO' }]
+    }, { headers });
+    assert.equal(row[5], 'Example Channel');
+    assert.equal(dedupKeyForRow(row, headers), 'example channel||jane doe');
+  }
+});
+
+for (const headerName of ['Business Name', 'YouTube Channel Name']) {
+  const headers = [...DEFAULT_HEADERS];
+  if (headerName === 'YouTube Channel Name') {
+    [headers[8], headers[20]] = [headers[20], headerName];
+  }
+test(`appendEvaluatedRows inserts under single channel row and updates/inserts cleanly on multi-row channels (${headerName})`, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-channel-sync-test-'));
   const clientPath = path.join(tmpDir, 'client_secret.json');
   const tokenPath = path.join(tmpDir, 'token.json');
@@ -406,16 +423,16 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   }));
 
   const makeRow = (overrides = {}) => {
-    const r = new Array(DEFAULT_HEADERS.length).fill('');
+    const r = new Array(headers.length).fill('');
     for (const [k, v] of Object.entries(overrides)) {
-      const idx = DEFAULT_HEADERS.indexOf(k);
+      const idx = headers.indexOf(k === 'Business Name' ? headerName : k);
       if (idx !== -1) r[idx] = v;
     }
     return r;
   };
 
   let sheetValues = [
-    [...DEFAULT_HEADERS],
+    [...headers],
     makeRow({
       'First Name': 'HousingWire',
       'eMail': 'hwplusmember@housingwire.com',
@@ -490,7 +507,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
         if (req.insertDimension) {
           const { startIndex, endIndex } = req.insertDimension.range;
           const count = endIndex - startIndex;
-          const blanks = Array.from({ length: count }, () => new Array(DEFAULT_HEADERS.length).fill(''));
+          const blanks = Array.from({ length: count }, () => new Array(headers.length).fill(''));
           sheetValues.splice(startIndex, 0, ...blanks);
         }
       }
@@ -555,35 +572,35 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(res1.insertedAtRow, 4);
 
   // Row 3 (index 2) updated title/relevancy/LinkedIn while preserving email, subscribers, YouTube link, and tags!
-  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Title / Role')], 'Chief Executive Officer');
-  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Relevancy')], 'Decision Maker');
-  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('eMail')], 'clayton@hwmedia.com');
-  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
-  assert.equal(sheetValues[2][DEFAULT_HEADERS.indexOf('Tags')], 'individual');
+  assert.equal(sheetValues[2][headers.indexOf('Title / Role')], 'Chief Executive Officer');
+  assert.equal(sheetValues[2][headers.indexOf('Relevancy')], 'Decision Maker');
+  assert.equal(sheetValues[2][headers.indexOf('eMail')], 'clayton@hwmedia.com');
+  assert.equal(sheetValues[2][headers.indexOf('Subscribers')], '8970');
+  assert.equal(sheetValues[2][headers.indexOf('Tags')], 'individual');
 
   // Row 4 (index 3) is the newly inserted Decision Maker contact with the 11 populated fields and all other columns blank.
   const insertedRow = sheetValues[3];
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('First Name')], 'Sarah');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Last Name')], 'Connor');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Relevancy')], 'Decision Maker');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'Marketing Director');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Business Name')], 'HousingWire');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Website')], 'https://www.housingwire.com/');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Country')], 'United States');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('LinkedIn')], 'https://www.linkedin.com/in/sarah-connor-9988a12/');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Lead Type')], 'Out-Bound');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('eMail')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Channel Category')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Niche')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Lead Submitted By')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Tags')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Analysis Date')], '');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Comments')], '');
+  assert.equal(insertedRow[headers.indexOf('First Name')], 'Sarah');
+  assert.equal(insertedRow[headers.indexOf('Last Name')], 'Connor');
+  assert.equal(insertedRow[headers.indexOf('Relevancy')], 'Decision Maker');
+  assert.equal(insertedRow[headers.indexOf('Title / Role')], 'Marketing Director');
+  assert.equal(insertedRow[headers.indexOf(headerName)], 'HousingWire');
+  assert.equal(insertedRow[headers.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
+  assert.equal(insertedRow[headers.indexOf('Subscribers')], '8970');
+  assert.equal(insertedRow[headers.indexOf('Website')], 'https://www.housingwire.com/');
+  assert.equal(insertedRow[headers.indexOf('Country')], 'United States');
+  assert.equal(insertedRow[headers.indexOf('LinkedIn')], 'https://www.linkedin.com/in/sarah-connor-9988a12/');
+  assert.equal(insertedRow[headers.indexOf('Lead Type')], 'Out-Bound');
+  assert.equal(insertedRow[headers.indexOf('eMail')], '');
+  assert.equal(insertedRow[headers.indexOf('Channel Category')], '');
+  assert.equal(insertedRow[headers.indexOf('Niche')], '');
+  assert.equal(insertedRow[headers.indexOf('Lead Submitted By')], '');
+  assert.equal(insertedRow[headers.indexOf('Tags')], '');
+  assert.equal(insertedRow[headers.indexOf('Analysis Date')], '');
+  assert.equal(insertedRow[headers.indexOf('Comments')], '');
 
   // Row 5 (index 4) is Lab Coat Agents shifted down intact.
-  assert.equal(sheetValues[4][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
+  assert.equal(sheetValues[4][headers.indexOf(headerName)], 'Lab Coat Agents');
 
   // Second run with the same payload matches BOTH Clayton and Sarah (via Website fallback) and inserts 0 duplicates!
   const res2 = await appendEvaluatedRows({
@@ -618,15 +635,21 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.deepEqual(res3.matchedRowNumbers, [5]);
   assert.equal(res3.insertedAtRow, 6);
   assert.equal(res3.addedCount, 1);
-  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('First Name')], 'Tristan');
-  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Last Name')], 'Ahumada');
-  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
-  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Website')], 'https://www.labcoatagents.com/');
+  assert.equal(sheetValues[5][headers.indexOf('First Name')], 'Tristan');
+  assert.equal(sheetValues[5][headers.indexOf('Last Name')], 'Ahumada');
+  assert.equal(sheetValues[5][headers.indexOf(headerName)], 'Lab Coat Agents');
+  assert.equal(sheetValues[5][headers.indexOf('Website')], 'https://www.labcoatagents.com/');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+}
 
-test('lookupChannelInSheet finds first channel row, returns website/domain and metadata, and handles missing channels', async () => {
+for (const headerName of ['Business Name', 'YouTube Channel Name']) {
+  const headers = [...DEFAULT_HEADERS];
+  if (headerName === 'YouTube Channel Name') {
+    [headers[8], headers[20]] = [headers[20], headerName];
+  }
+test(`lookupChannelInSheet finds first channel row, returns website/domain and metadata, and handles missing channels (${headerName})`, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-lookup-test-'));
   const clientPath = path.join(tmpDir, 'client_secret.json');
   const tokenPath = path.join(tmpDir, 'token.json');
@@ -641,16 +664,16 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
   }));
 
   const makeRow = (overrides = {}) => {
-    const r = new Array(DEFAULT_HEADERS.length).fill('');
+    const r = new Array(headers.length).fill('');
     for (const [k, v] of Object.entries(overrides)) {
-      const idx = DEFAULT_HEADERS.indexOf(k);
+      const idx = headers.indexOf(k === 'Business Name' ? headerName : k);
       if (idx !== -1) r[idx] = v;
     }
     return r;
   };
 
   const sheetValues = [
-    [...DEFAULT_HEADERS],
+    [...headers],
     makeRow({
       'First Name': 'HousingWire',
       'Business Name': 'HousingWire',
@@ -737,3 +760,4 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+}

@@ -547,6 +547,7 @@ export function normalizeEvaluatedRows(
       'relevancy': relevancy,
       'title / role': title,
       'business name': rowCompany,
+      'youtube channel name': rowCompany,
       'youtube channel link': rowYoutube,
       'subscribers': rowSubscribers,
       'website': rowWebsite,
@@ -565,7 +566,7 @@ export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
     return idx !== -1 ? idx : fallbackIdx;
   };
   const websiteIdx = findCol('website', 14);
-  const businessIdx = findCol('business name', 8);
+  const businessIdx = findCol('youtube channel name', findCol('business name', 8));
   const linkedinIdx = findCol('linkedin', 16);
   const firstIdx = findCol('first name', 0);
   const lastIdx = findCol('last name', 1);
@@ -635,7 +636,7 @@ export async function appendEvaluatedRows({
   const lastNameCol = findCol('last name', 1);
   const relevancyCol = findCol('relevancy', 6);
   const titleCol = findCol('title / role', 7);
-  const businessNameCol = findCol('business name', 8);
+  const businessNameCol = findCol('youtube channel name', findCol('business name', 8));
   const youtubeCol = findCol('youtube channel link', 9);
   const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);
@@ -987,7 +988,7 @@ export async function lookupChannelInSheet({
   const firstNameCol = findCol('first name', 0);
   const lastNameCol = findCol('last name', 1);
   const titleCol = findCol('title / role', 7);
-  const businessNameCol = findCol('business name', 8);
+  const businessNameCol = findCol('youtube channel name', findCol('business name', 8));
   const youtubeCol = findCol('youtube channel link', 9);
   const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);
