@@ -24,7 +24,7 @@ export const DEFAULT_HEADERS = [
   'Phone',
   'Relevancy',
   'Title / Role',
-  'Business Name',
+  'YouTube Channel Name',
   'YouTube Channel Link',
   'Channel Category',
   'Lead Source',
@@ -546,6 +546,7 @@ export function normalizeEvaluatedRows(
       'last name': lastName,
       'relevancy': relevancy,
       'title / role': title,
+      'youtube channel name': rowCompany,
       'business name': rowCompany,
       'youtube channel link': rowYoutube,
       'subscribers': rowSubscribers,
@@ -559,13 +560,22 @@ export function normalizeEvaluatedRows(
   });
 }
 
+function findChannelNameColumn(headers) {
+  const names = headers.map(header => String(header || '').trim().toLowerCase());
+  const channelNameIndex = names.indexOf('youtube channel name');
+  if (channelNameIndex !== -1) return channelNameIndex;
+
+  const legacyIndex = names.indexOf('business name');
+  return legacyIndex !== -1 ? legacyIndex : 8;
+}
+
 export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
   const findCol = (name, fallbackIdx) => {
     const idx = headers.findIndex(h => String(h || '').trim().toLowerCase() === name);
     return idx !== -1 ? idx : fallbackIdx;
   };
   const websiteIdx = findCol('website', 14);
-  const businessIdx = findCol('business name', 8);
+  const businessIdx = findChannelNameColumn(headers);
   const linkedinIdx = findCol('linkedin', 16);
   const firstIdx = findCol('first name', 0);
   const lastIdx = findCol('last name', 1);
@@ -635,7 +645,7 @@ export async function appendEvaluatedRows({
   const lastNameCol = findCol('last name', 1);
   const relevancyCol = findCol('relevancy', 6);
   const titleCol = findCol('title / role', 7);
-  const businessNameCol = findCol('business name', 8);
+  const businessNameCol = findChannelNameColumn(activeHeaders);
   const youtubeCol = findCol('youtube channel link', 9);
   const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);
@@ -987,7 +997,7 @@ export async function lookupChannelInSheet({
   const firstNameCol = findCol('first name', 0);
   const lastNameCol = findCol('last name', 1);
   const titleCol = findCol('title / role', 7);
-  const businessNameCol = findCol('business name', 8);
+  const businessNameCol = findChannelNameColumn(headers);
   const youtubeCol = findCol('youtube channel link', 9);
   const channelCategoryCol = findCol('channel category', 10);
   const subscribersCol = findCol('subscribers', 12);

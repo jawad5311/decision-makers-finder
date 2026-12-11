@@ -420,7 +420,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
       'First Name': 'HousingWire',
       'eMail': 'hwplusmember@housingwire.com',
       'Relevancy': 'Relevant',
-      'Business Name': 'HousingWire',
+      'YouTube Channel Name': 'HousingWire',
       'YouTube Channel Link': 'youtube.com/@HousingWire',
       'Subscribers': '8970',
       'Website': 'https://www.housingwire.com/',
@@ -435,7 +435,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
       'eMail': 'clayton@hwmedia.com',
       'Relevancy': 'Decision Maker',
       'Title / Role': 'CEO',
-      'Business Name': 'HousingWire',
+      'YouTube Channel Name': 'HousingWire',
       'YouTube Channel Link': 'youtube.com/@HousingWire',
       'Subscribers': '8970',
       'Website': 'https://www.housingwire.com/',
@@ -445,7 +445,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
     }),
     makeRow({
       'First Name': 'Lab Coat Agents',
-      'Business Name': 'Lab Coat Agents',
+      'YouTube Channel Name': 'Lab Coat Agents',
       'YouTube Channel Link': 'youtube.com/@LabCoatAgents',
       'Website': 'https://www.labcoatagents.com/'
     })
@@ -567,7 +567,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Last Name')], 'Connor');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Relevancy')], 'Decision Maker');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Title / Role')], 'Marketing Director');
-  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Business Name')], 'HousingWire');
+  assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Name')], 'HousingWire');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Subscribers')], '8970');
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Website')], 'https://www.housingwire.com/');
@@ -583,7 +583,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(insertedRow[DEFAULT_HEADERS.indexOf('Comments')], '');
 
   // Row 5 (index 4) is Lab Coat Agents shifted down intact.
-  assert.equal(sheetValues[4][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
+  assert.equal(sheetValues[4][DEFAULT_HEADERS.indexOf('YouTube Channel Name')], 'Lab Coat Agents');
 
   // Second run with the same payload matches BOTH Clayton and Sarah (via Website fallback) and inserts 0 duplicates!
   const res2 = await appendEvaluatedRows({
@@ -620,7 +620,7 @@ test('appendEvaluatedRows inserts under single channel row and updates/inserts c
   assert.equal(res3.addedCount, 1);
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('First Name')], 'Tristan');
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Last Name')], 'Ahumada');
-  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Business Name')], 'Lab Coat Agents');
+  assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('YouTube Channel Name')], 'Lab Coat Agents');
   assert.equal(sheetValues[5][DEFAULT_HEADERS.indexOf('Website')], 'https://www.labcoatagents.com/');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -653,7 +653,7 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
     [...DEFAULT_HEADERS],
     makeRow({
       'First Name': 'HousingWire',
-      'Business Name': 'HousingWire',
+      'YouTube Channel Name': 'HousingWire',
       'YouTube Channel Link': 'youtube.com/@HousingWire',
       'Channel Category': 'Real Estate',
       'Subscribers': '8970',
@@ -667,7 +667,7 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
       'First Name': 'Clayton',
       'Last Name': 'Collins',
       'Title / Role': 'CEO',
-      'Business Name': 'HousingWire',
+      'YouTube Channel Name': 'HousingWire',
       'YouTube Channel Link': 'youtube.com/@HousingWire',
       'Subscribers': '8970',
       'Website': 'https://www.housingwire.com/',
@@ -719,6 +719,20 @@ test('lookupChannelInSheet finds first channel row, returns website/domain and m
   assert.equal(found.upworkJobDesc, 'Looking for YouTube SEO help for our weekly housing podcast.');
   assert.equal(found.existingContacts.length, 2);
   assert.equal(found.existingContacts[1].linkedinUrl, 'linkedin.com/in/claytoncollins');
+
+  const channelNameIndex = DEFAULT_HEADERS.indexOf('YouTube Channel Name');
+  for (const row of sheetValues) row.push(...row.splice(channelNameIndex, 1));
+  for (const header of ['YouTube Channel Name', 'Business Name']) {
+    sheetValues[0][sheetValues[0].length - 1] = header;
+    const moved = await lookupChannelInSheet({
+      channelUrl: 'https://www.youtube.com/@HousingWire/videos',
+      sheetUrl,
+      clientSecretPath: clientPath,
+      tokenPath,
+      fetchImpl: mockFetch
+    });
+    assert.equal(moved.businessName, 'HousingWire');
+  }
 
   const missing = await lookupChannelInSheet({
     channelUrl: 'https://youtube.com/@DoesNotExist',
