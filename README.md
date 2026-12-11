@@ -51,3 +51,19 @@ Use the **`decision-makers-orchestrator`** skill (or run the scripts directly) t
 ```powershell
 node --test tests/background.test.cjs tests/content.test.cjs tests/orchestrator.test.mjs
 ```
+
+## Upload a decision maker to GoHighLevel
+
+Run the CRM uploader once per contact with Node.js 20 or later.
+
+    node orchestrator/upload-contact.mjs path/to/contact.json
+
+Supply the channel name and handle exactly as used by YouTube Utilities. The contact must have an email or phone.
+
+    {
+      "channelName": "Example Studio",
+      "handle": "@examplestudio",
+      "contact": { "firstName": "Sam", "email": "sam@example.com" }
+    }
+
+The uploader searches **YouTube Channel Outreach** for the exact title **Example Studio - @examplestudio**, then upserts the person. If the card exists, the person is added under **Additional Contacts** while the primary contact stays in place. Otherwise it creates an open card under **Shortlisted Channel** with the person as primary. The command prints the contact ID, opportunity ID, and whether it created the opportunity. Other code can call the exported uploadDecisionMaker function with the same input. Research and Sheets sync run separately.
