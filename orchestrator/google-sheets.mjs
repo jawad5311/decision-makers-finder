@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isValidEmail, uploadDecisionMaker } from './upload-contact.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -560,13 +561,13 @@ export function normalizeEvaluatedRows(
   });
 }
 
-function findChannelNameColumn(headers) {
+function findChannelNameColumn(headers, fallback = 8) {
   const names = headers.map(header => String(header || '').trim().toLowerCase());
   const channelNameIndex = names.indexOf('youtube channel name');
   if (channelNameIndex !== -1) return channelNameIndex;
 
   const legacyIndex = names.indexOf('business name');
-  return legacyIndex !== -1 ? legacyIndex : 8;
+  return legacyIndex !== -1 ? legacyIndex : fallback;
 }
 
 export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
@@ -931,8 +932,7 @@ export async function appendEvaluatedRows({
 
 export const syncChannelContacts = appendEvaluatedRows;
 
-export async function lookupChannelInSheet({
-  channelUrl = '',
+async function readContactSheet({
   sheetUrl = '',
   sheetUrlFile = DEFAULT_SHEET_URL_FILE,
   sheetName = '',
@@ -940,11 +940,6 @@ export async function lookupChannelInSheet({
   tokenPath = DEFAULT_TOKEN_FILE,
   fetchImpl = fetch
 } = {}) {
-  const targetChannelKey = normalizeChannelUrl(channelUrl);
-  if (!targetChannelKey) {
-    throw new Error('Missing --channel-url <youtube-channel-url>');
-  }
-
   const urlInfo = sheetUrl ? parseGoogleSheetUrl(sheetUrl) : readGoogleSheetUrlFile(sheetUrlFile);
   if (!urlInfo.ok) throw new Error(urlInfo.error);
 
@@ -960,6 +955,76 @@ export async function lookupChannelInSheet({
     fetchImpl
   );
   const existingValues = Array.isArray(existingData.values) ? existingData.values : [];
+  return { urlInfo, accessToken, target, escapedTab, existingValues };
+}
+
+export async function uploadChannelContactsToCrm({
+  channelUrl = '', fetchImpl = fetch, uploadContact = uploadDecisionMaker, ...sheetOptions
+} = {}) {
+  const channelKey = normalizeChannelUrl(channelUrl);
+  if (!/^youtube\.com\/@[^\s@/?#]+$/.test(channelKey)) {
+    throw new Error('Supply --channel-url with a YouTube @handle or handle URL.');
+  }
+  const { urlInfo, accessToken, escapedTab, existingValues } = await readContactSheet({ ...sheetOptions, fetchImpl });
+  const [headers = [], ...rows] = existingValues;
+  const column = name => headers.findIndex(header => String(header).trim().toLowerCase() === name);
+  const youtubeCol = column('youtube channel link');
+  const roleCol = column('relevancy');
+  const idCol = column('ghl contact id');
+  const emailCol = column('email');
+  const phoneCol = column('phone');
+  const channelCol = findChannelNameColumn(headers, -1);
+  if ([youtubeCol, roleCol, idCol, channelCol].some(index => index < 0) || (emailCol < 0 && phoneCol < 0)) {
+    throw new Error('The sheet needs channel name, channel link, relevancy, GHL Contact ID, and email or phone columns.');
+  }
+  const matches = rows.map((row, index) => ({ row, rowNumber: index + 2 }))
+    .filter(({ row }) => normalizeChannelUrl(row[youtubeCol]) === channelKey);
+  if (!matches.length) throw new Error('Channel not found in the sheet: ' + channelUrl);
+  const channelName = matches.map(({ row }) => String(row[channelCol] ?? '').trim()).find(Boolean);
+  if (!channelName) throw new Error('The matching channel rows have no channel name.');
+  const handle = String(matches[0].row[youtubeCol]).trim().match(/(?:^|\/)@([^\s@/?#]+)/)[1];
+
+  const firstNameCol = column('first name');
+  const lastNameCol = column('last name');
+  const uploaded = [];
+  const missingContactDetails = [];
+  let alreadyUploaded = 0;
+  for (const { row, rowNumber } of matches) {
+    if (String(row[roleCol] ?? '').trim().toLowerCase() !== 'decision maker') continue;
+    if (String(row[idCol] ?? '').trim()) {
+      alreadyUploaded += 1;
+      continue;
+    }
+    const email = String(row[emailCol] ?? '').trim();
+    const phone = String(row[phoneCol] ?? '').trim();
+    if (!isValidEmail(email) && !phone) {
+      missingContactDetails.push(rowNumber);
+      continue;
+    }
+    const contact = {
+      firstName: String(row[firstNameCol] ?? '').trim(),
+      lastName: String(row[lastNameCol] ?? '').trim(),
+      ...(isValidEmail(email) ? { email } : {}),
+      ...(phone ? { phone } : {})
+    };
+    try {
+      const result = await uploadContact({ contact, channelName, handle });
+      const range = encodeURIComponent(`${escapedTab}!${columnIndexToLetter(idCol)}${rowNumber}`);
+      await sheetsApiRequest(accessToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${range}?valueInputOption=RAW`,
+        { method: 'PUT', body: JSON.stringify({ values: [[result.contact.id]] }) }, fetchImpl);
+      uploaded.push({ rowNumber, contactId: result.contact.id, opportunityId: result.opportunity.id, created: result.created });
+    } catch (error) {
+      throw new Error(`CRM upload or ID write failed for sheet row ${rowNumber}: ${error.message}`, { cause: error });
+    }
+  }
+  return { channelName, handle, uploaded, alreadyUploaded, missingContactDetails };
+}
+
+export async function lookupChannelInSheet({ channelUrl = '', ...sheetOptions } = {}) {
+  const targetChannelKey = normalizeChannelUrl(channelUrl);
+  if (!targetChannelKey) throw new Error('Missing --channel-url <youtube-channel-url>');
+  const { urlInfo, target, existingValues } = await readContactSheet(sheetOptions);
 
   const notFoundResult = {
     ok: true,
@@ -1163,6 +1228,11 @@ async function main() {
     console.log(JSON.stringify(res, null, 2));
     return;
   }
+  if (command === 'upload-crm') {
+    const res = await uploadChannelContactsToCrm(opts);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
   if (command === 'append' || command === 'sync') {
     if (!opts.input) {
       throw new Error('Missing --input <evaluated-json-file>');
@@ -1173,7 +1243,7 @@ async function main() {
     console.log(JSON.stringify(res, null, 2));
     return;
   }
-  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|lookup|sync|append> [--channel-url <url>] [--input <file.json>] [--include-unconfirmed] [--include-relevant] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
+  console.error('Usage: node orchestrator/google-sheets.mjs <status|auth|lookup|sync|append|upload-crm> [--channel-url <url>] [--input <file.json>] [--include-unconfirmed] [--include-relevant] [--sheet-url <url>] [--sheet-name <tab>] [--allow-duplicates]');
   process.exit(1);
 }
 

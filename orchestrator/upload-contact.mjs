@@ -16,7 +16,7 @@ async function loadConfig() {
   return { token: token.trim(), locationId: locationId.trim(), baseUrl: 'https://services.leadconnectorhq.com' };
 }
 
-function isValidEmail(email) {
+export function isValidEmail(email) {
   return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
 

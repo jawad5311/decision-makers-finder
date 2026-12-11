@@ -54,6 +54,14 @@ node --test tests/background.test.cjs tests/content.test.cjs tests/orchestrator.
 
 ## Upload a decision maker to GoHighLevel
 
+To upload the pending decision makers for one channel from the configured Google Sheet, run:
+
+```powershell
+node orchestrator/google-sheets.mjs upload-crm --channel-url "@examplestudio"
+```
+
+The command reads matching `Decision Maker` rows and writes `GHL Contact ID` after each successful upload and opportunity link. It skips rows with an existing CRM ID and reports row numbers that need a valid email or phone. Research and ordinary Sheets sync run separately.
+
 Run the CRM uploader once per contact with Node.js 20 or later.
 
     node orchestrator/upload-contact.mjs path/to/contact.json
@@ -66,4 +74,4 @@ Supply the channel name and handle exactly as used by YouTube Utilities. The con
       "contact": { "firstName": "Sam", "email": "sam@example.com" }
     }
 
-The uploader searches **YouTube Channel Outreach** for the exact title **Example Studio - @examplestudio**, then upserts the person. If the card exists, the person is added under **Additional Contacts** while the primary contact stays in place. Otherwise it creates an open card under **Shortlisted Channel** with the person as primary. The command prints the contact ID, opportunity ID, and whether it created the opportunity. Other code can call the exported uploadDecisionMaker function with the same input. Research and Sheets sync run separately.
+The uploader searches **YouTube Channel Outreach** for the exact title **Example Studio - @examplestudio**, then upserts the person. If the card exists, the person is added under **Additional Contacts** while the primary contact stays in place. Otherwise it creates an open card under **Shortlisted Channel** with the person as primary. The command prints the contact ID, opportunity ID, and whether it created the opportunity. Other code can call the exported `uploadDecisionMaker` function with the same input.
