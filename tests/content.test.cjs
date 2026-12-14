@@ -202,31 +202,41 @@ function createContentHarness({
   };
 }
 
-test('content.js waits only for page load and extracts immediately with zero post-load delay', async () => {
+test('content.js waits for page load plus a 1-second delay before extracting results', async () => {
   const h = createContentHarness({ readyState: 'interactive' });
   await new Promise(resolve => setImmediate(resolve));
 
   // Not yet loaded -> GOOGLE_RESULTS_READY must not be sent yet.
   assert.equal(h.runtimeMessages.some(m => m.msg.type === 'GOOGLE_RESULTS_READY'), false);
 
-  // Page finishes loading -> GOOGLE_RESULTS_READY fires immediately at the exact same timestamp (0ms extra wait).
+  // Page finishes loading -> must still wait 1000ms before extracting.
   h.fireLoad();
+  assert.equal(h.runtimeMessages.some(m => m.msg.type === 'GOOGLE_RESULTS_READY'), false);
+
+  h.flushTimersAt(1999);
+  assert.equal(h.runtimeMessages.some(m => m.msg.type === 'GOOGLE_RESULTS_READY'), false);
+
+  // After 1000ms post-load -> GOOGLE_RESULTS_READY fires with extracted profiles.
+  h.flushTimersAt(2000);
   const readyMsg = h.runtimeMessages.find(m => m.msg.type === 'GOOGLE_RESULTS_READY');
-  assert.ok(readyMsg, 'Expected GOOGLE_RESULTS_READY immediately on window load');
-  assert.equal(readyMsg.time, 1000);
+  assert.ok(readyMsg, 'Expected GOOGLE_RESULTS_READY 1000ms after window load');
+  assert.equal(readyMsg.time, 2000);
   assert.equal(readyMsg.msg.verificationRequired, false);
   assert.deepEqual([...readyMsg.msg.links], ['https://www.linkedin.com/in/alice-smith/']);
   assert.equal(readyMsg.msg.records.length, 1);
   assert.equal(readyMsg.msg.records[0].heading, 'Alice Smith - CEO at Example');
 });
 
-test('content.js extracts immediately when document.readyState is already complete', async () => {
+test('content.js waits 1 second before extracting when document.readyState is already complete', async () => {
   const h = createContentHarness({ readyState: 'complete' });
   await new Promise(resolve => setImmediate(resolve));
 
+  assert.equal(h.runtimeMessages.some(m => m.msg.type === 'GOOGLE_RESULTS_READY'), false);
+  h.flushTimersAt(2000);
+
   const readyMsg = h.runtimeMessages.find(m => m.msg.type === 'GOOGLE_RESULTS_READY');
-  assert.ok(readyMsg, 'Expected GOOGLE_RESULTS_READY immediately when already complete');
-  assert.equal(readyMsg.time, 1000);
+  assert.ok(readyMsg, 'Expected GOOGLE_RESULTS_READY 1000ms after complete readyState');
+  assert.equal(readyMsg.time, 2000);
   assert.deepEqual([...readyMsg.msg.links], ['https://www.linkedin.com/in/alice-smith/']);
 });
 
@@ -246,6 +256,7 @@ test('content.js RUN_NEXT_GOOGLE_QUERY submits search form on a 0ms timer withou
 test('content.js hides floating button when showFloatingButton=false without stopping Google search extraction', async () => {
   const h = createContentHarness({ readyState: 'complete', enabled: true, showFloatingButton: false });
   await new Promise(resolve => setImmediate(resolve));
+  h.flushTimersAt(2000);
 
   assert.equal(h.elementsById.has('dmf-floating-toolbar'), false);
   assert.equal(h.elementsById.has('dmf-start-button'), false);

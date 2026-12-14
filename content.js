@@ -380,9 +380,11 @@
     searchPageTabId = context.tabId;
     searchPageRunId = context.state.runId;
     searchPageKey = pageKeyFor(location.href);
+    const POST_LOAD_EXTRACTION_DELAY_MS = 1000;
     let reportedVerification = false;
     let pollTimer = null;
     let loadListenerAttached = false;
+    let readyCompleteAt = null;
     const startedAt = Date.now();
     const detachLoadListener = () => {
       if (!loadListenerAttached) return;
@@ -437,7 +439,17 @@
         return;
       }
       if (verificationRequired()) return sendResults();
-      if (document.readyState === 'complete' || Date.now() - startedAt >= 15000) return sendResults();
+      if (document.readyState === 'complete' || Date.now() - startedAt >= 15000) {
+        detachLoadListener();
+        if (readyCompleteAt === null) {
+          readyCompleteAt = Date.now();
+        }
+        const remainingMs = POST_LOAD_EXTRACTION_DELAY_MS - (Date.now() - readyCompleteAt);
+        if (remainingMs <= 0) return sendResults();
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, remainingMs);
+        return;
+      }
       if (!loadListenerAttached) {
         loadListenerAttached = true;
         window.addEventListener('load', onLoad, { once: true });
