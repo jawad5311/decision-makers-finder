@@ -1,4 +1,13 @@
-const DEFAULT_QUERY = 'decision makers';
+const DEFAULT_QUERIES = [
+  '("Chief Marketing Officer" OR CMO)',
+  '("Chief Marketing & Communications Officer" OR "Chief Marketing and Communications Officer")',
+  '("VP of Marketing" OR "Vice President of Marketing")',
+  '("Head of Marketing" OR "Head of Marketing & Communications" OR "Head of Marketing and Communications" OR "Head of Marketing Communications")',
+  '("Marketing Director" OR "Director of Marketing" OR "Digital Marketing Director")',
+  '("Marketing Manager" OR "Digital Marketing Manager" OR "Content Marketing Manager")',
+  '(Founder OR "Co-Founder" OR Owner)',
+  '(CEO OR "Chief Executive Officer" OR President)'
+];
 
 const aiChatUrlInput = document.getElementById('aiChatUrl');
 const aiSkillNameInput = document.getElementById('aiSkillName');
@@ -57,7 +66,7 @@ async function saveAllSettings() {
   await chrome.storage.local.set({
     aiChatUrl: rawUrl,
     aiSkillName,
-    queries: queries.length ? queries : [DEFAULT_QUERY],
+    queries: queries.length ? queries : [...DEFAULT_QUERIES],
     blacklist
   });
   showStatus('Settings saved.', 'success');
@@ -70,13 +79,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const stored = await chrome.storage.local.get({
     aiChatUrl: '',
     aiSkillName: '',
-    queries: [DEFAULT_QUERY],
+    queries: DEFAULT_QUERIES,
     blacklist: []
   });
 
   aiChatUrlInput.value = stored.aiChatUrl || '';
   aiSkillNameInput.value = normalizeSkill(stored.aiSkillName);
-  queriesInput.value = (stored.queries?.length ? stored.queries : [DEFAULT_QUERY]).join('\n');
+  queriesInput.value = (stored.queries?.length ? stored.queries : DEFAULT_QUERIES).join('\n');
   blacklistInput.value = (stored.blacklist || []).join('\n');
 
   if (!aiChatUrlInput.value) {

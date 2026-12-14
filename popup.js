@@ -1,7 +1,16 @@
 const RUN_STATE_KEY = 'decisionMakerRunState';
 const RUNS_STORE_KEY = 'decisionMakerRuns';
 const EXPORT_TEXT_KEY = 'decisionMakerExportText';
-const DEFAULT_QUERY = 'decision makers';
+const DEFAULT_QUERIES = [
+  '("Chief Marketing Officer" OR CMO)',
+  '("Chief Marketing & Communications Officer" OR "Chief Marketing and Communications Officer")',
+  '("VP of Marketing" OR "Vice President of Marketing")',
+  '("Head of Marketing" OR "Head of Marketing & Communications" OR "Head of Marketing and Communications" OR "Head of Marketing Communications")',
+  '("Marketing Director" OR "Director of Marketing" OR "Digital Marketing Director")',
+  '("Marketing Manager" OR "Digital Marketing Manager" OR "Content Marketing Manager")',
+  '(Founder OR "Co-Founder" OR Owner)',
+  '(CEO OR "Chief Executive Officer" OR President)'
+];
 const enabledInput = document.getElementById('enabled');
 const showFloatingButtonInput = document.getElementById('showFloatingButton');
 const linkedInInput = document.getElementById('linkedIn');
@@ -55,7 +64,7 @@ makeToggleRowClickable(openProfilesInput);
 
 function queriesFromInput() {
   const queries = queriesInput.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-  return queries.length ? queries : [DEFAULT_QUERY];
+  return queries.length ? queries : [...DEFAULT_QUERIES];
 }
 
 function domainFromUrl(rawUrl) {
@@ -132,7 +141,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     showFloatingButton: true,
     linkedIn: false,
     openLinkedInProfiles: false,
-    queries: [DEFAULT_QUERY],
+    queries: DEFAULT_QUERIES,
     [EXPORT_TEXT_KEY]: '',
     [RUNS_STORE_KEY]: {},
     [RUN_STATE_KEY]: { running: false, phase: 'idle' }

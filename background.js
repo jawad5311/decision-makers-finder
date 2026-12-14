@@ -15,6 +15,16 @@ const MAX_HISTORY_RUNS = 20;
 const PROFILE_DELAY_MIN_MS = 15000;
 const PROFILE_DELAY_MAX_MS = 30000;
 const MAX_PROFILE_TABS = 3;
+const DEFAULT_QUERIES = [
+  '("Chief Marketing Officer" OR CMO)',
+  '("Chief Marketing & Communications Officer" OR "Chief Marketing and Communications Officer")',
+  '("VP of Marketing" OR "Vice President of Marketing")',
+  '("Head of Marketing" OR "Head of Marketing & Communications" OR "Head of Marketing and Communications" OR "Head of Marketing Communications")',
+  '("Marketing Director" OR "Director of Marketing" OR "Digital Marketing Director")',
+  '("Marketing Manager" OR "Digital Marketing Manager" OR "Content Marketing Manager")',
+  '(Founder OR "Co-Founder" OR Owner)',
+  '(CEO OR "Chief Executive Officer" OR President)'
+];
 let stateOperations = Promise.resolve();
 
 // Tab updates, result messages, and Stop can arrive together. Serialize writes
@@ -847,7 +857,7 @@ async function startRun(message, sender) {
     enabled: true,
     linkedIn: false,
     openLinkedInProfiles: false,
-    queries: ['decision makers'],
+    queries: DEFAULT_QUERIES,
     settingsWindowId: null
   });
   if (savedSettings.enabled === false) {
@@ -1802,6 +1812,11 @@ function ensureBridgePollAlarm() {
 
 if (chrome.runtime?.onInstalled?.addListener) {
   chrome.runtime.onInstalled.addListener(() => {
+    chrome.storage.local.get({ queries: null }, stored => {
+      if (!Array.isArray(stored.queries) || stored.queries.length === 0) {
+        chrome.storage.local.set({ queries: [...DEFAULT_QUERIES] });
+      }
+    });
     ensureBridgePollAlarm();
     runBridgePollBurst();
   });

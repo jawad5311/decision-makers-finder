@@ -6,10 +6,19 @@
   const STYLE_ID = 'dmf-floating-styles';
   const RUN_STATE_KEY = 'decisionMakerRunState';
   const RUNS_STORE_KEY = 'decisionMakerRuns';
-  const DEFAULT_QUERY = 'decision makers';
+  const DEFAULT_QUERIES = [
+    '("Chief Marketing Officer" OR CMO)',
+    '("Chief Marketing & Communications Officer" OR "Chief Marketing and Communications Officer")',
+    '("VP of Marketing" OR "Vice President of Marketing")',
+    '("Head of Marketing" OR "Head of Marketing & Communications" OR "Head of Marketing and Communications" OR "Head of Marketing Communications")',
+    '("Marketing Director" OR "Director of Marketing" OR "Digital Marketing Director")',
+    '("Marketing Manager" OR "Digital Marketing Manager" OR "Content Marketing Manager")',
+    '(Founder OR "Co-Founder" OR Owner)',
+    '(CEO OR "Chief Executive Officer" OR President)'
+  ];
   let enabled = true;
   let showFloatingButton = true;
-  let settings = { queries: [DEFAULT_QUERY], blacklist: [] };
+  let settings = { queries: [...DEFAULT_QUERIES], blacklist: [] };
   let runState = { running: false, phase: 'idle' };
   let allRuns = {};
   let googlePageReported = false;
@@ -920,7 +929,7 @@
   chrome.storage.local.get({
     enabled: true,
     showFloatingButton: true,
-    queries: [DEFAULT_QUERY],
+    queries: DEFAULT_QUERIES,
     blacklist: [],
     [RUN_STATE_KEY]: { running: false, phase: 'idle' },
     [RUNS_STORE_KEY]: {}
@@ -928,7 +937,7 @@
     enabled = result.enabled !== false;
     showFloatingButton = result.showFloatingButton !== false;
     settings = {
-      queries: Array.isArray(result.queries) && result.queries.length ? result.queries : [DEFAULT_QUERY],
+      queries: Array.isArray(result.queries) && result.queries.length ? result.queries : [...DEFAULT_QUERIES],
       blacklist: Array.isArray(result.blacklist) ? result.blacklist : []
     };
     runState = result[RUN_STATE_KEY] || { running: false, phase: 'idle' };
@@ -947,7 +956,7 @@
     if (changes.showFloatingButton) {
       showFloatingButton = changes.showFloatingButton.newValue !== false;
     }
-    if (changes.queries) settings.queries = changes.queries.newValue || [DEFAULT_QUERY];
+    if (changes.queries) settings.queries = changes.queries.newValue?.length ? changes.queries.newValue : [...DEFAULT_QUERIES];
     if (changes.blacklist) settings.blacklist = changes.blacklist.newValue || [];
     if (changes[RUNS_STORE_KEY]) {
       const prevRun = searchPageRunId ? allRuns[searchPageRunId] : null;
