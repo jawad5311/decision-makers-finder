@@ -500,6 +500,124 @@ async function openTabAndFocus(state, url) {
   return tab;
 }
 
+function normalizePathForMatch(pathname) {
+  const clean = String(pathname || '/').replace(/\/+$/, '');
+  return clean || '/';
+}
+
+function isGenericAiEntryPath(pathname) {
+  return ['/', '/new', '/app', '/chat'].includes(normalizePathForMatch(pathname));
+}
+
+async function findExistingAiTab(targetUrl, preferredWindowId = null) {
+  if (typeof chrome.tabs?.query !== 'function') return null;
+  let target;
+  try {
+    target = new URL(targetUrl);
+  } catch {
+    return null;
+  }
+  const targetPath = normalizePathForMatch(target.pathname);
+  const allowSameOrigin = isGenericAiEntryPath(targetPath);
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  let bestTab = null;
+  let bestScore = 0;
+
+  for (const tab of tabs || []) {
+    if (!Number.isInteger(tab?.id)) continue;
+    const rawTabUrl = tab.url || tab.pendingUrl || '';
+    if (!rawTabUrl) continue;
+    let parsedTabUrl;
+    try {
+      parsedTabUrl = new URL(rawTabUrl);
+    } catch {
+      continue;
+    }
+    if (parsedTabUrl.protocol !== 'http:' && parsedTabUrl.protocol !== 'https:') continue;
+    if (parsedTabUrl.origin !== target.origin) continue;
+
+    const tabPath = normalizePathForMatch(parsedTabUrl.pathname);
+    let score = 0;
+    if (tabPath === targetPath && parsedTabUrl.search === target.search) {
+      score = 300;
+    } else if (tabPath === targetPath) {
+      score = 250;
+    } else if (targetPath !== '/' && tabPath.startsWith(`${targetPath}/`)) {
+      score = 200;
+    } else if (allowSameOrigin) {
+      score = 100;
+    }
+    if (!score) continue;
+
+    if (Number.isInteger(preferredWindowId) && tab.windowId === preferredWindowId) score += 20;
+    if (tab.active) score += 10;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestTab = tab;
+    }
+  }
+  return bestTab;
+}
+
+async function focusExistingTab(tab) {
+  if (!Number.isInteger(tab?.id)) return tab;
+  let updatedTab = tab;
+  if (typeof chrome.tabs?.update === 'function') {
+    updatedTab = await chrome.tabs.update(tab.id, { active: true }).catch(() => tab);
+  }
+  const windowId = updatedTab?.windowId ?? tab.windowId;
+  if (chrome.windows?.update && Number.isInteger(windowId)) {
+    let win = null;
+    if (typeof chrome.windows.get === 'function') {
+      win = await chrome.windows.get(windowId).catch(() => null);
+    }
+    const updateOpts = win?.state === 'minimized'
+      ? { state: 'normal', focused: true }
+      : { focused: true };
+    await chrome.windows.update(windowId, updateOpts).catch(() =>
+      chrome.windows.update(windowId, { focused: true }).catch(() => undefined)
+    );
+  }
+  return updatedTab;
+}
+
+async function triggerAiAnalysisInTab(tabId, payload) {
+  if (!Number.isInteger(tabId)) return { delivered: false };
+  if (typeof chrome.tabs?.sendMessage === 'function') {
+    try {
+      const res = await chrome.tabs.sendMessage(tabId, {
+        type: 'RUN_AI_ANALYSIS',
+        requestId: payload.requestId || null,
+        runId: payload.runId || null,
+        skillName: payload.skillName || '',
+        dataText: payload.dataText || ''
+      });
+      if (res?.accepted || res?.ok) {
+        return { delivered: true, method: 'message' };
+      }
+    } catch {
+      // Content script is not loaded in this existing tab yet.
+    }
+  }
+  if (typeof chrome.scripting?.executeScript === 'function') {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['content.js']
+      });
+      return { delivered: true, method: 'script-inject' };
+    } catch {
+      // Fall through to reload fallback.
+    }
+  }
+  if (typeof chrome.tabs?.reload === 'function') {
+    await chrome.tabs.reload(tabId).catch(() => undefined);
+    return { delivered: true, method: 'reload' };
+  }
+  return { delivered: false };
+}
+
 async function openMonitorWindow(state, { focus = true, forceNew = false } = {}) {
   if (!chrome.windows?.create || typeof chrome.runtime?.getURL !== 'function') return null;
   const baseMonitorUrl = chrome.runtime.getURL(MONITOR_PAGE);
@@ -1508,31 +1626,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const dataText = typeof message.dataText === 'string' && message.dataText
         ? message.dataText
         : exportRowsToText(buildExportRows(state), state?.domain);
-      const tab = await createBrowserTab(state, { url: aiConfig.url, active: true });
+      const existingTab = await findExistingAiTab(aiConfig.url, state?.sourceWindowId);
+      const reused = Boolean(existingTab?.id != null);
+      const tab = reused
+        ? existingTab
+        : await createBrowserTab(state, { url: aiConfig.url, active: true });
+      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      let pendingEntry = null;
       if (tab?.id != null) {
         const storedPending = await chrome.storage.local.get({ [PENDING_AI_KEY]: {} });
         const existingMap = storedPending[PENDING_AI_KEY] && !storedPending[PENDING_AI_KEY].tabId
           ? { ...storedPending[PENDING_AI_KEY] }
           : {};
-        existingMap[tab.id] = {
+        pendingEntry = {
           tabId: tab.id,
+          requestId,
           targetOrigin: new URL(aiConfig.url).origin,
           skillName: aiConfig.skillName,
           dataText,
           runId: state.runId || null,
           createdAt: Date.now()
         };
+        existingMap[tab.id] = pendingEntry;
         await chrome.storage.local.set({ [PENDING_AI_KEY]: existingMap });
       }
-      if (chrome.windows?.update && Number.isInteger(tab?.windowId)) {
+      if (reused) {
+        await focusExistingTab(tab);
+        if (pendingEntry) {
+          await triggerAiAnalysisInTab(tab.id, pendingEntry);
+        }
+      } else if (chrome.windows?.update && Number.isInteger(tab?.windowId)) {
         await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
       }
       const skillDetail = aiConfig.skillName ? `Typing "${aiConfig.skillName}" and pasting data` : 'Pasting data into chat';
+      const actionMsg = reused
+        ? 'Switched to existing AI chat tab for analysis'
+        : 'Opened AI chat URL for analysis';
       await updateRunById(state.runId, s => ({
         ...s,
-        logs: appendLog(s.logs, 'success', 'Opened AI chat URL for analysis', `${aiConfig.url} · ${skillDetail}`)
+        logs: appendLog(s.logs, 'success', actionMsg, `${aiConfig.url} · ${skillDetail}`)
       }), { preserveTask: true });
-      return { opened: true, url: aiConfig.url, skillName: aiConfig.skillName, tabId: tab?.id };
+      return { opened: true, reused, url: aiConfig.url, skillName: aiConfig.skillName, tabId: tab?.id };
     }).then(sendResponse).catch(error => sendResponse({ opened: false, error: String(error) }));
     return true;
   }
@@ -1557,6 +1691,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       return {
         active: true,
+        requestId: pending.requestId || null,
         runId: pending.runId,
         skillName: pending.skillName || '',
         dataText: pending.dataText || ''
@@ -1611,6 +1746,28 @@ chrome.alarms.onAlarm.addListener(alarm => {
     await openNextProfile(state);
   }).catch(() => enqueueStateOperation(() => finishRun(runId, 'error')));
 });
+
+if (chrome.tabs?.onUpdated?.addListener) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo?.status !== 'complete') return;
+    enqueueStateOperation(async () => {
+      const stored = await chrome.storage.local.get({ [PENDING_AI_KEY]: null });
+      const rawPending = stored[PENDING_AI_KEY];
+      const pending = rawPending?.tabId === tabId
+        ? rawPending
+        : (rawPending && tabId != null ? rawPending[tabId] : null);
+      if (!pending || pending.tabId !== tabId) return;
+      if (Date.now() - (pending.createdAt || 0) > 180000) return;
+      await chrome.tabs.sendMessage?.(tabId, {
+        type: 'RUN_AI_ANALYSIS',
+        requestId: pending.requestId || null,
+        runId: pending.runId || null,
+        skillName: pending.skillName || '',
+        dataText: pending.dataText || ''
+      }).catch(() => undefined);
+    }).catch(() => undefined);
+  });
+}
 
 chrome.tabs.onRemoved.addListener(tabId => {
   enqueueStateOperation(async () => {

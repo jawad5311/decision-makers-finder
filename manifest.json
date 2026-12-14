@@ -3,7 +3,7 @@
   "name": "Decision Makers Finder",
   "version": "1.0.0",
   "description": "Find, verify, and organize LinkedIn decision-maker profiles for the current website.",
-  "permissions": ["storage", "activeTab", "tabs", "alarms", "clipboardWrite"],
+  "permissions": ["storage", "activeTab", "tabs", "alarms", "clipboardWrite", "scripting"],
   "host_permissions": ["<all_urls>"],
   "icons": {
     "16": "icons/icon16.png",

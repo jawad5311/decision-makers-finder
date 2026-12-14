@@ -432,9 +432,10 @@ analyzeDataBtn.addEventListener('click', async () => {
     renderBanner(currentState);
   } else {
     const skillInfo = response.skillName ? `typing ${response.skillName}, ` : '';
+    const verb = response.reused ? 'Switched to open AI chat' : 'Opened AI chat';
     manualNotice = {
       tone: 'success',
-      text: `Opened AI chat (${skillInfo}pasting data and submitting).`
+      text: `${verb} (${skillInfo}pasting data and submitting).`
     };
     renderBanner(currentState);
   }

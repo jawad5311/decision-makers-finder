@@ -27,7 +27,8 @@
   let searchPageRunId = null;
   let searchPageKey = null;
   let activePollTrigger = null;
-  let aiAutomationStarted = false;
+  let aiAutomationRunning = false;
+  let lastHandledAiRequestId = null;
 
   function pageKeyFor(rawUrl) {
     try {
@@ -473,32 +474,85 @@
 
   function isElementVisible(el) {
     if (!el || el.closest?.(`#${TOOLBAR_ID}`)) return false;
-    const style = getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    const rect = el.getBoundingClientRect();
+    if (el.isConnected === false) return false;
+    if (el.getAttribute?.('aria-hidden') === 'true') return false;
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(el);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.opacity === '0' ||
+        style.pointerEvents === 'none'
+      ) {
+        return false;
+      }
+    }
+    const rect = el.getBoundingClientRect?.();
+    if (!rect) return true;
     return rect.width > 40 && rect.height > 16;
+  }
+
+  function queryAllDeep(selector, root = document) {
+    const results = [];
+    const seen = new Set();
+    const visit = node => {
+      if (!node || typeof node.querySelectorAll !== 'function') return;
+      for (const el of node.querySelectorAll(selector)) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          results.push(el);
+        }
+      }
+      if (results.length > 0) return;
+      for (const host of node.querySelectorAll('*')) {
+        if (host?.shadowRoot) visit(host.shadowRoot);
+      }
+    };
+    visit(root);
+    return results;
   }
 
   function findAiComposer() {
     const selectors = [
+      '#prompt-textarea[contenteditable="true"]',
+      '#prompt-textarea[contenteditable="plaintext-only"]',
       '#prompt-textarea',
       'div.ProseMirror[contenteditable="true"]',
       'rich-textarea [contenteditable="true"]',
       '.ql-editor[contenteditable="true"]',
+      '[data-testid*="composer" i] [contenteditable="true"]',
+      '[data-testid*="composer" i] [contenteditable="plaintext-only"]',
+      '[data-testid*="prompt" i] [contenteditable="true"]',
+      '[data-testid*="prompt" i] [contenteditable="plaintext-only"]',
       '[contenteditable="true"][role="textbox"]',
+      '[contenteditable="plaintext-only"][role="textbox"]',
+      'textarea[data-testid*="prompt" i]',
       'textarea[placeholder*="Ask" i]',
       'textarea[placeholder*="Message" i]',
+      'textarea[placeholder*="Describe" i]',
+      'textarea[placeholder*="Prompt" i]',
       'textarea[placeholder*="Send" i]',
       'textarea[placeholder*="Type" i]',
+      'textarea[placeholder*="Chat" i]',
+      'textarea[aria-label*="Message" i]',
+      'textarea[aria-label*="Prompt" i]',
       'div[contenteditable="true"]:not([aria-hidden="true"])',
+      'div[contenteditable="plaintext-only"]:not([aria-hidden="true"])',
       'textarea:not([readonly]):not([disabled])'
     ];
     for (const selector of selectors) {
-      for (const el of document.querySelectorAll(selector)) {
-        if (!el.disabled && isElementVisible(el)) return el;
+      for (const el of queryAllDeep(selector)) {
+        if (!el.disabled && !el.readOnly && isElementVisible(el)) return el;
       }
     }
     return null;
+  }
+
+  function resolveComposer(current) {
+    if (current && current.isConnected !== false && !current.disabled && !current.readOnly && isElementVisible(current)) {
+      return current;
+    }
+    return findAiComposer();
   }
 
   function getEditorText(el) {
@@ -508,46 +562,64 @@
       : String(el.innerText || el.textContent || '');
   }
 
+  function isSelectionInside(el) {
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (!selection || !selection.rangeCount) return false;
+    const node = selection.anchorNode;
+    return Boolean(node && (node === el || el.contains?.(node)));
+  }
+
   function focusEditorAtEnd(el, { click = false } = {}) {
-    if (document.activeElement !== el) el.focus();
+    if (!el) return;
+    const isAlreadyFocused = document.activeElement === el || Boolean(el.contains?.(document.activeElement));
+    if (!isAlreadyFocused) el.focus?.();
     if (click) el.click?.();
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
-      const len = el.value.length;
+      const len = String(el.value || '').length;
       el.setSelectionRange?.(len, len);
       return;
     }
-    const selection = window.getSelection();
-    if (selection) {
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (selection && typeof document.createRange === 'function') {
       const range = document.createRange();
       const lastP = el.querySelector?.('p:last-of-type');
       const targetNode = lastP || el;
-      range.selectNodeContents(targetNode);
-      range.collapse(false);
+      if (targetNode.childNodes?.length === 1 && targetNode.firstChild?.nodeName === 'BR') {
+        range.setStart(targetNode, 0);
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(targetNode);
+        range.collapse(false);
+      }
       selection.removeAllRanges();
       selection.addRange(range);
     }
   }
 
   function insertTextIntoEditor(el, text, { moveCaret = false } = {}) {
-    if (moveCaret || document.activeElement !== el) {
+    if (!el) return false;
+    const isInput = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
+    const isFocused = document.activeElement === el || Boolean(el.contains?.(document.activeElement));
+    if (moveCaret || !isFocused || (!isInput && !isSelectionInside(el))) {
       focusEditorAtEnd(el);
     }
-    const isInput = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
     const beforeText = getEditorText(el);
     const beforeHtml = isInput ? '' : el.innerHTML;
     let inserted = false;
-    try {
-      if (!isInput && text === '\n') {
-        inserted = document.execCommand('insertLineBreak', false, null) ||
-          document.execCommand('insertText', false, '\n');
-      } else {
-        inserted = document.execCommand('insertText', false, text);
+    if (typeof document.execCommand === 'function') {
+      try {
+        if (!isInput && text === '\n') {
+          inserted = document.execCommand('insertLineBreak', false, null) ||
+            document.execCommand('insertText', false, '\n');
+        } else {
+          inserted = document.execCommand('insertText', false, text);
+        }
+      } catch {
+        inserted = false;
       }
-    } catch {
-      inserted = false;
     }
     if (inserted && (getEditorText(el) !== beforeText || (!isInput && el.innerHTML !== beforeHtml))) {
-      return;
+      return true;
     }
 
     if (isInput) {
@@ -558,7 +630,21 @@
       else el.value = nextVal;
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      return;
+      return true;
+    }
+
+    try {
+      el.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: text === '\n' ? 'insertLineBreak' : 'insertText',
+        data: text === '\n' ? null : text
+      }));
+    } catch {
+      // Ignore if InputEvent constructor doesn't support these options.
+    }
+    if (getEditorText(el) !== beforeText || el.innerHTML !== beforeHtml) {
+      return true;
     }
 
     const target = el.querySelector?.('p:last-of-type') || el;
@@ -570,40 +656,58 @@
       target.appendChild(document.createTextNode(text));
     }
     el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    return true;
   }
 
   async function typeChar(el, ch) {
-    const keyOpts = { key: ch, bubbles: true, cancelable: true };
+    const codePoint = ch.charCodeAt(0);
+    const keyOpts = { key: ch, keyCode: codePoint, which: codePoint, bubbles: true, cancelable: true };
     el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+    el.dispatchEvent(new KeyboardEvent('keypress', keyOpts));
     insertTextIntoEditor(el, ch);
     el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
   }
 
-  function pasteTextIntoEditor(el, dataText) {
-    focusEditorAtEnd(el);
-    const isInput = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
-    const beforeLen = getEditorText(el).length;
-    const beforeHtml = isInput ? '' : el.innerHTML;
+  async function pasteTextIntoEditor(el, dataText) {
+    const target = resolveComposer(el);
+    if (!target) return false;
+    focusEditorAtEnd(target);
+    const isInput = target.tagName === 'TEXTAREA' || target.tagName === 'INPUT';
+    const beforeLen = getEditorText(target).length;
+    const beforeHtml = isInput ? '' : target.innerHTML;
     try {
-      const dt = new DataTransfer();
-      dt.setData('text/plain', dataText);
-      const pasteEvent = new ClipboardEvent('paste', {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: dt
-      });
-      el.dispatchEvent(pasteEvent);
+      if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', dataText);
+        const pasteEvent = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        });
+        target.dispatchEvent(pasteEvent);
+        await sleep(60);
+      }
     } catch {
       // Fall back to direct text insertion below.
     }
-    if (getEditorText(el).length <= beforeLen && (isInput || el.innerHTML === beforeHtml)) {
-      insertTextIntoEditor(el, dataText);
+    const activeTarget = resolveComposer(target) || target;
+    if (getEditorText(activeTarget).length <= beforeLen && (isInput || activeTarget.innerHTML === beforeHtml)) {
+      insertTextIntoEditor(activeTarget, dataText, { moveCaret: true });
     }
+    return true;
   }
 
-  function findVisibleSkillDropdown() {
+  function findVisibleSkillDropdown(composer) {
+    const linkedIds = [
+      composer?.getAttribute?.('aria-controls'),
+      composer?.getAttribute?.('aria-owns')
+    ].filter(Boolean);
+    for (const id of linkedIds) {
+      const linked = document.getElementById(id);
+      if (linked && isElementVisible(linked)) return linked;
+    }
     const containers = document.querySelectorAll(
-      '[role="listbox"], [role="menu"], .cdk-overlay-container .cdk-overlay-pane, [data-radix-popper-content-wrapper], .tippy-box, [data-testid*="mention" i], [data-testid*="skill" i]'
+      '[role="listbox"], [role="menu"], .cdk-overlay-container .cdk-overlay-pane, [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-popper-placement], .tippy-box, [data-testid*="mention" i], [data-testid*="skill" i]'
     );
     for (const el of containers) {
       if (isElementVisible(el)) return el;
@@ -611,8 +715,21 @@
     return null;
   }
 
-  function findSkillOption(skillName) {
+  function findSkillOption(skillName, composer) {
     const needle = String(skillName || '').trim().replace(/^[@$/]+/, '').toLowerCase();
+    const candidates = [];
+    const linkedIds = [
+      composer?.getAttribute?.('aria-controls'),
+      composer?.getAttribute?.('aria-owns')
+    ].filter(Boolean);
+    for (const id of linkedIds) {
+      const linked = document.getElementById(id);
+      if (linked && isElementVisible(linked)) {
+        for (const el of linked.querySelectorAll('[role="option"], [role="menuitem"], li, button')) {
+          if (isElementVisible(el) && !candidates.includes(el)) candidates.push(el);
+        }
+      }
+    }
     const optionSelectors = [
       '[role="listbox"] [role="option"]',
       '[role="menu"] [role="menuitem"]',
@@ -626,6 +743,11 @@
       '[data-radix-popper-content-wrapper] [role="option"]',
       '[data-radix-popper-content-wrapper] [role="menuitem"]',
       '[data-radix-popper-content-wrapper] button',
+      '[data-floating-ui-portal] [role="option"]',
+      '[data-floating-ui-portal] [role="menuitem"]',
+      '[data-floating-ui-portal] button',
+      '[data-popper-placement] [role="option"]',
+      '[data-popper-placement] button',
       '.tippy-box [role="option"]',
       '.tippy-box button',
       '[data-testid*="mention" i] [role="option"]',
@@ -633,7 +755,6 @@
       '[data-testid*="skill" i] [role="option"]',
       '[data-testid*="skill" i] button'
     ];
-    const candidates = [];
     for (const selector of optionSelectors) {
       for (const el of document.querySelectorAll(selector)) {
         if (isElementVisible(el) && !candidates.includes(el)) candidates.push(el);
@@ -651,45 +772,59 @@
   }
 
   async function selectSkillFromDropdown(composer, skillName) {
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + 2500;
     let option = null;
+    let dropdownDetected = false;
     while (Date.now() < deadline) {
-      option = findSkillOption(skillName);
-      if (option) break;
+      const activeComposer = resolveComposer(composer) || composer;
+      option = findSkillOption(skillName, activeComposer);
+      if (option) {
+        dropdownDetected = true;
+        break;
+      }
+      if (
+        findVisibleSkillDropdown(activeComposer) ||
+        activeComposer?.getAttribute?.('aria-expanded') === 'true' ||
+        activeComposer?.getAttribute?.('aria-activedescendant')
+      ) {
+        dropdownDetected = true;
+      }
       await sleep(100);
     }
     if (option) {
       option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       option.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
       option.click();
-      await sleep(350);
-      return true;
+      await sleep(300);
+      return { selected: true, dropdownDetected: true };
     }
+    const activeComposer = resolveComposer(composer) || composer;
     const dropdownOpen = Boolean(
-      findVisibleSkillDropdown() ||
-      composer.getAttribute('aria-expanded') === 'true' ||
-      composer.getAttribute('aria-activedescendant')
+      dropdownDetected ||
+      findVisibleSkillDropdown(activeComposer) ||
+      activeComposer?.getAttribute?.('aria-expanded') === 'true' ||
+      activeComposer?.getAttribute?.('aria-activedescendant')
     );
-    if (dropdownOpen) {
+    if (dropdownOpen && activeComposer) {
       // Some chat UIs expose the menu but not its options in the DOM. In that
       // case, use the menu's keyboard contract: highlight the first result and
       // press Enter to select it. This Enter is consumed by the open menu and
       // does not submit the chat message.
       const arrowDown = { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true, cancelable: true };
       const enter = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-      composer.dispatchEvent(new KeyboardEvent('keydown', arrowDown));
-      composer.dispatchEvent(new KeyboardEvent('keyup', arrowDown));
-      composer.dispatchEvent(new KeyboardEvent('keydown', enter));
-      composer.dispatchEvent(new KeyboardEvent('keypress', enter));
-      composer.dispatchEvent(new KeyboardEvent('keyup', enter));
-      await sleep(350);
-      return true;
+      activeComposer.dispatchEvent(new KeyboardEvent('keydown', arrowDown));
+      activeComposer.dispatchEvent(new KeyboardEvent('keyup', arrowDown));
+      activeComposer.dispatchEvent(new KeyboardEvent('keydown', enter));
+      activeComposer.dispatchEvent(new KeyboardEvent('keypress', enter));
+      activeComposer.dispatchEvent(new KeyboardEvent('keyup', enter));
+      await sleep(300);
+      return { selected: true, dropdownDetected: true };
     }
-    return false;
+    return { selected: false, dropdownDetected: false };
   }
 
   function findSendButton(composer) {
-    const scope = composer.closest('form') || composer.parentElement?.parentElement?.parentElement || document;
+    const scope = composer.closest?.('form') || composer.parentElement?.parentElement?.parentElement || document;
     const selectors = [
       'button[data-testid="send-button"]',
       'button.send-button',
@@ -724,102 +859,140 @@
     composer.dispatchEvent(new KeyboardEvent('keyup', enterInit));
   }
 
-  async function runAiAnalysisAutomation() {
-    if (aiAutomationStarted || isGooglePage()) return;
-    let context;
-    try {
-      context = await chrome.runtime.sendMessage({ type: 'GET_AI_ANALYSIS_CONTEXT', url: location.href });
-    } catch {
-      return;
-    }
-    if (!context?.active) return;
-    aiAutomationStarted = true;
+  async function waitForPageReady(maxWaitMs = 4000) {
+    if (document.readyState === 'complete') return;
+    await new Promise(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.removeEventListener('load', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, maxWaitMs);
+      window.addEventListener('load', finish, { once: true });
+    });
+  }
 
+  async function waitForStableComposer(timeoutMs = 20000) {
+    await waitForPageReady(4000);
+    const deadline = Date.now() + timeoutMs;
     let composer = null;
-    const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       composer = findAiComposer();
-      if (composer) break;
-      await sleep(250);
-    }
-
-    if (!composer) {
-      showFloatingNotice('dmf-ai-notice', 'AI chat input not found — collected data is ready on your clipboard.', 5000);
-      chrome.runtime.sendMessage({
-        type: 'AI_ANALYSIS_STATUS',
-        runId: context.runId,
-        failed: true,
-        level: 'warning',
-        message: 'Could not find chat input on AI page',
-        detail: 'Paste the collected data manually from your clipboard.'
-      }).catch(() => undefined);
-      return;
-    }
-
-    const skillName = String(context.skillName || '').trim();
-    const dataText = String(context.dataText || '');
-
-    focusEditorAtEnd(composer, { click: true });
-    await sleep(80);
-    if (skillName) {
-      // Type the configured skill character by character so mention/skill
-      // autocomplete has a chance to render its dropdown.
-      for (let i = 0; i < skillName.length; i += 1) {
-        const ch = skillName[i];
-        await typeChar(composer, ch);
-        if (i === 0 && /[@$/]/.test(ch)) {
-          await sleep(350);
-        } else if (ch === ' ') {
-          await sleep(100);
-        } else {
-          await sleep(45);
+      if (composer) {
+        // Allow SPA hydration a brief window so we don't type into an SSR
+        // placeholder element that gets immediately replaced.
+        await sleep(350);
+        const rechecked = findAiComposer();
+        if (rechecked === composer && composer.isConnected !== false) {
+          return composer;
+        }
+        composer = rechecked;
+        if (composer && composer.isConnected !== false) {
+          await sleep(250);
+          return resolveComposer(composer);
         }
       }
-      const selected = await selectSkillFromDropdown(composer, skillName);
-      if (!selected) {
+      await sleep(250);
+    }
+    return null;
+  }
+
+  async function runAiAnalysisAutomation(directContext = null) {
+    if (aiAutomationRunning || isGooglePage()) return;
+    let context = directContext;
+    if (!context) {
+      try {
+        context = await chrome.runtime.sendMessage({ type: 'GET_AI_ANALYSIS_CONTEXT', url: location.href });
+      } catch {
+        return;
+      }
+    }
+    if (!context?.active) return;
+    if (context.requestId && context.requestId === lastHandledAiRequestId) return;
+    aiAutomationRunning = true;
+    if (context.requestId) lastHandledAiRequestId = context.requestId;
+
+    try {
+      let composer = await waitForStableComposer(20000);
+
+      if (!composer) {
+        showFloatingNotice('dmf-ai-notice', 'AI chat input not found — collected data is ready on your clipboard.', 5000);
         chrome.runtime.sendMessage({
           type: 'AI_ANALYSIS_STATUS',
           runId: context.runId,
           failed: true,
           level: 'warning',
-          message: `Could not select skill "${skillName}" from the chat dropdown`,
-          detail: 'The collected data was not submitted. Select the skill manually and try Analyze Data again.'
+          message: 'Could not find chat input on AI page',
+          detail: 'Paste the collected data manually from your clipboard.'
         }).catch(() => undefined);
-        showFloatingNotice('dmf-ai-notice', `Could not select skill "${skillName}"`, 5000);
         return;
       }
-      focusEditorAtEnd(composer);
-      // Two line breaks leave a readable gap between the selected skill and
-      // the profile data before the message is submitted.
-      insertTextIntoEditor(composer, '\n', { moveCaret: true });
-      await sleep(60);
-      insertTextIntoEditor(composer, '\n', { moveCaret: true });
-      await sleep(120);
+
+      const skillName = String(context.skillName || '').trim();
+      const dataText = String(context.dataText || '');
+
+      focusEditorAtEnd(composer, { click: true });
+      await sleep(100);
+      if (skillName) {
+        // Type the configured skill character by character so mention/skill
+        // autocomplete has a chance to render its dropdown.
+        for (let i = 0; i < skillName.length; i += 1) {
+          composer = resolveComposer(composer) || composer;
+          const ch = skillName[i];
+          await typeChar(composer, ch);
+          if (i === 0 && /[@$/]/.test(ch)) {
+            await sleep(350);
+          } else if (ch === ' ') {
+            await sleep(100);
+          } else {
+            await sleep(45);
+          }
+        }
+        composer = resolveComposer(composer) || composer;
+        await selectSkillFromDropdown(composer, skillName);
+        composer = resolveComposer(composer) || composer;
+        focusEditorAtEnd(composer);
+        // Two line breaks leave a readable gap between the skill name and
+        // the profile data before the message is submitted.
+        insertTextIntoEditor(composer, '\n', { moveCaret: true });
+        await sleep(60);
+        composer = resolveComposer(composer) || composer;
+        insertTextIntoEditor(composer, '\n', { moveCaret: true });
+        await sleep(120);
+      }
+
+      if (dataText) {
+        composer = resolveComposer(composer) || composer;
+        await pasteTextIntoEditor(composer, dataText);
+        await sleep(250);
+      }
+
+      composer = resolveComposer(composer) || composer;
+      const preSubmitLen = getEditorText(composer).length;
+      triggerEnterAndSubmit(composer);
+      await sleep(200);
+
+      composer = resolveComposer(composer) || composer;
+      if (composer && getEditorText(composer).length >= preSubmitLen && preSubmitLen > 0) {
+        const sendBtn = findSendButton(composer);
+        sendBtn?.click();
+      }
+
+      chrome.runtime.sendMessage({
+        type: 'AI_ANALYSIS_STATUS',
+        runId: context.runId,
+        done: true,
+        level: 'success',
+        message: skillName
+          ? `Typed "${skillName}", pasted data, and pressed Enter`
+          : 'Pasted data into AI chat and pressed Enter'
+      }).catch(() => undefined);
+    } finally {
+      aiAutomationRunning = false;
     }
-
-    if (dataText) {
-      pasteTextIntoEditor(composer, dataText);
-      await sleep(250);
-    }
-
-    const preSubmitLen = getEditorText(composer).length;
-    triggerEnterAndSubmit(composer);
-    await sleep(200);
-
-    if (getEditorText(composer).length >= preSubmitLen && preSubmitLen > 0) {
-      const sendBtn = findSendButton(composer);
-      sendBtn?.click();
-    }
-
-    chrome.runtime.sendMessage({
-      type: 'AI_ANALYSIS_STATUS',
-      runId: context.runId,
-      done: true,
-      level: 'success',
-      message: skillName
-        ? `Typed "${skillName}", pasted data, and pressed Enter`
-        : 'Pasted data into AI chat and pressed Enter'
-    }).catch(() => undefined);
   }
 
   function runNextGoogleQueryInSearchBar(queryText) {
@@ -869,6 +1042,17 @@
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === 'RUN_AI_ANALYSIS') {
+      runAiAnalysisAutomation({
+        active: true,
+        requestId: message.requestId || null,
+        runId: message.runId || null,
+        skillName: message.skillName || '',
+        dataText: message.dataText || ''
+      });
+      sendResponse({ ok: true, accepted: true });
+      return;
+    }
     if (message?.type === 'RUN_NEXT_GOOGLE_QUERY') {
       const ok = runNextGoogleQueryInSearchBar(String(message.queryText || ''));
       sendResponse({ ok });

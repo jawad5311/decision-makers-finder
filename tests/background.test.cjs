@@ -13,10 +13,13 @@ function harness(options = {}) {
   let messageListener;
   let alarmListener;
   let removedListener;
+  let updatedListener;
   let windowRemovedListener;
   const timers = new Map();
   const created = [];
   const updatedTabs = [];
+  const reloadedTabs = [];
+  const executedScripts = [];
   const removed = [];
   const alarms = [];
   const sentMessages = [];
@@ -30,8 +33,14 @@ function harness(options = {}) {
   const tabRecords = new Map([
     [7, { id: 7, windowId: 1, index: 2 }]
   ]);
+  for (const extraTab of options.initialTabs || []) {
+    tabRecords.set(extraTab.id, structuredClone(extraTab));
+    const win = openWindows.get(extraTab.windowId ?? 1);
+    if (win) win.tabs.push(structuredClone(extraTab));
+  }
   let aiUrlText = options.aiUrlText ?? '';
   let nextQueryBarHandler = options.nextQueryBarHandler ?? (() => ({ ok: true }));
+  let aiAnalysisMessageHandler = options.aiAnalysisMessageHandler ?? (() => ({ ok: true, accepted: true }));
 
   const chrome = {
     storage: { local: {
@@ -71,9 +80,13 @@ function harness(options = {}) {
         return updated;
       },
       query: async opts => {
-        const win = openWindows.get(opts?.windowId);
-        return structuredClone(win?.tabs || []);
+        if (opts && Number.isInteger(opts.windowId)) {
+          const win = openWindows.get(opts.windowId);
+          return structuredClone(win?.tabs || []);
+        }
+        return structuredClone([...tabRecords.values()]);
       },
+      ...(options.withReload ? { reload: async id => { reloadedTabs.push(id); } } : {}),
       remove: async id => {
         removed.push(id);
         tabRecords.delete(id);
@@ -84,9 +97,19 @@ function harness(options = {}) {
         if (message?.type === 'RUN_NEXT_GOOGLE_QUERY') {
           return nextQueryBarHandler(id, message);
         }
+        if (message?.type === 'RUN_AI_ANALYSIS') {
+          return aiAnalysisMessageHandler(id, message);
+        }
         return undefined;
       },
+      onUpdated: { addListener: fn => { updatedListener = fn; } },
       onRemoved: { addListener: fn => { removedListener = fn; } }
+    },
+    scripting: {
+      executeScript: async opts => {
+        executedScripts.push(structuredClone(opts));
+        return [];
+      }
     }
   };
 
@@ -176,9 +199,11 @@ function harness(options = {}) {
     await vm.runInContext('stateOperations', context);
   };
   return {
-    created, updatedTabs, removed, alarms, sentMessages, createdWindows, updatedWindows, removedWindows, openWindows, eventOrder, fetchCalls,
+    created, updatedTabs, reloadedTabs, executedScripts, removed, alarms, sentMessages, createdWindows, updatedWindows, removedWindows, openWindows, eventOrder, fetchCalls,
     setAiUrlText: text => { aiUrlText = text; },
     setNextQueryBarHandler: fn => { nextQueryBarHandler = fn; },
+    setAiAnalysisMessageHandler: fn => { aiAnalysisMessageHandler = fn; },
+    fireTabUpdated: async (tabId, changeInfo) => { updatedListener?.(tabId, changeInfo, tabRecords.get(tabId)); await flush(); },
     setStorage: async values => chrome.storage.local.set(values),
     storage: () => structuredClone(stored),
     state: () => structuredClone(stored.decisionMakerRunState),
@@ -590,6 +615,7 @@ test('bridge poll alarm claims pending job from localhost /next-job and starts o
   const h = harness({
     withRuntimeGetUrl: true,
     withFetch: true,
+    initialStorage: { queries: ['decision makers'] },
     nextJob: {
       jobId: 'job-poll-1',
       token: 'tok-poll',
@@ -930,4 +956,77 @@ test('duplicate START_ORCHESTRATED_RUN with same jobId opens only one window, cl
   const ignored = await h.message({ type: 'CLOSE_ORCHESTRATOR_BRIDGE_TAB', url: 'https://example.com/' }, 56, 1);
   assert.equal(ignored.closed, false);
   assert.equal(h.removed.includes(56), false);
+});
+
+test('OPEN_AI_ANALYSIS reuses an already open matching AI tab instead of opening a new tab', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialTabs: [
+      { id: 42, windowId: 1, index: 3, active: false, url: 'https://chatgpt.com/g/g-custom/c/thread-1' }
+    ]
+  });
+  await h.setStorage({ aiChatUrl: 'https://chatgpt.com/g/g-custom', aiSkillName: '$decision-makers-finder' });
+
+  await start(h, ['owner']);
+  const link = 'https://www.linkedin.com/in/alice/';
+  await results(h, lastSearchTabId(h), [link], [{ link, heading: 'Alice Smith', div1: 'CMO', div2: 'Example' }]);
+  const runId = h.state().runId;
+  const createdBefore = h.created.length;
+
+  const res = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
+  assert.equal(res.opened, true);
+  assert.equal(res.reused, true);
+  assert.equal(res.tabId, 42);
+  assert.equal(h.created.length, createdBefore, 'Should NOT create a new tab when matching tab is already open');
+  assert.ok(h.updatedTabs.some(t => t.id === 42 && t.active === true), 'Should focus the existing AI tab');
+  const aiMsg = h.sentMessages.find(m => m.id === 42 && m.message?.type === 'RUN_AI_ANALYSIS');
+  assert.ok(aiMsg, 'Should send RUN_AI_ANALYSIS directly to the reused tab');
+  assert.equal(aiMsg.message.skillName, '$decision-makers-finder');
+  assert.match(aiMsg.message.dataText, /^Company: example\.com\n\nprofile url,heading,title,description/);
+});
+
+test('OPEN_AI_ANALYSIS injects content.js when reused AI tab has no content script loaded', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialTabs: [
+      { id: 88, windowId: 1, index: 1, active: false, url: 'https://claude.ai/chat/existing-123' }
+    ],
+    aiAnalysisMessageHandler: () => {
+      throw new Error('Could not establish connection. Receiving end does not exist.');
+    }
+  });
+  await h.setStorage({ aiChatUrl: 'https://claude.ai/new', aiSkillName: '/decision-makers' });
+
+  await start(h, ['owner']);
+  const link = 'https://www.linkedin.com/in/bob/';
+  await results(h, lastSearchTabId(h), [link], [{ link, heading: 'Bob', div1: 'CEO', div2: 'Example' }]);
+  const runId = h.state().runId;
+
+  const res = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
+  assert.equal(res.opened, true);
+  assert.equal(res.reused, true);
+  assert.equal(res.tabId, 88);
+  assert.equal(h.executedScripts.length, 1);
+  assert.deepEqual(h.executedScripts[0], { target: { tabId: 88 }, files: ['content.js'] });
+});
+
+test('OPEN_AI_ANALYSIS opens a new tab when only an unrelated path on the same origin is open for a specific GPT URL', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialTabs: [
+      { id: 51, windowId: 1, index: 1, active: false, url: 'https://chatgpt.com/c/unrelated-chat' }
+    ]
+  });
+  await h.setStorage({ aiChatUrl: 'https://chatgpt.com/g/g-custom', aiSkillName: '$lead-analyzer' });
+
+  await start(h, ['owner']);
+  const link = 'https://www.linkedin.com/in/carol/';
+  await results(h, lastSearchTabId(h), [link], [{ link, heading: 'Carol', div1: 'Founder', div2: 'Example' }]);
+  const runId = h.state().runId;
+
+  const res = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
+  assert.equal(res.opened, true);
+  assert.equal(res.reused, false);
+  assert.notEqual(res.tabId, 51);
+  assert.equal(h.created.at(-1).url, 'https://chatgpt.com/g/g-custom');
 });

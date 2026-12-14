@@ -328,3 +328,170 @@ test('content.js sends CLOSE_ORCHESTRATOR_BRIDGE_TAB when bridge payload has alr
   assert.equal(runtimeMessages.some(m => m.type === 'CLOSE_ORCHESTRATOR_BRIDGE_TAB'), true);
   assert.equal(runtimeMessages.some(m => m.type === 'START_ORCHESTRATED_RUN'), false);
 });
+
+test('content.js RUN_AI_ANALYSIS types skill name, pastes data, submits without dropdown, and works repeatedly on a reused tab', async () => {
+  const parsedUrl = new URL('https://chatgpt.com/g/g-custom');
+  const runtimeMessages = [];
+  let onMessageListener = null;
+  let sendClicks = 0;
+
+  const composer = {
+    tagName: 'TEXTAREA',
+    value: '',
+    disabled: false,
+    readOnly: false,
+    isConnected: true,
+    focus: () => {},
+    click: () => {},
+    setSelectionRange: () => {},
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ width: 500, height: 60 }),
+    closest: () => null,
+    dispatchEvent: () => true
+  };
+  const sendButton = {
+    disabled: false,
+    isConnected: true,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ width: 44, height: 36 }),
+    closest: () => null,
+    click: () => {
+      sendClicks += 1;
+      composer.value = '';
+    }
+  };
+
+  let now = 1000;
+  const timers = [];
+  const HTMLTextAreaElement = {
+    prototype: Object.defineProperty({}, 'value', {
+      set(v) { this.value = v; },
+      configurable: true
+    })
+  };
+  const HTMLInputElement = { prototype: {} };
+
+  const context = vm.createContext({
+    window: {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      scrollTo: () => {},
+      getSelection: () => null
+    },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' }),
+    document: {
+      readyState: 'complete',
+      activeElement: null,
+      body: { innerText: '', appendChild: () => {} },
+      head: { appendChild: () => {} },
+      documentElement: { appendChild: () => {} },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: sel => {
+        if (sel === '#prompt-textarea') return [composer];
+        if (sel === 'button[data-testid="send-button"]') return [sendButton];
+        return [];
+      },
+      createElement: () => ({ id: '', style: {}, setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {}, remove: () => {} }),
+      createElementNS: () => ({ setAttribute: () => {}, innerHTML: '' })
+    },
+    location: {
+      href: parsedUrl.href,
+      hostname: parsedUrl.hostname,
+      pathname: parsedUrl.pathname,
+      search: parsedUrl.search,
+      hash: parsedUrl.hash,
+      origin: parsedUrl.origin
+    },
+    URL,
+    URLSearchParams,
+    HTMLTextAreaElement,
+    HTMLInputElement,
+    KeyboardEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    MouseEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    InputEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    Event: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    chrome: {
+      storage: {
+        local: { get: (_d, cb) => cb({ enabled: true, showFloatingButton: true, queries: ['owner'], blacklist: [], decisionMakerRunState: { running: false, phase: 'idle' }, decisionMakerRuns: {} }) },
+        onChanged: { addListener: () => {} }
+      },
+      runtime: {
+        sendMessage: async msg => {
+          runtimeMessages.push(msg);
+          if (msg.type === 'GET_AI_ANALYSIS_CONTEXT') return { active: false };
+          return { ok: true };
+        },
+        onMessage: { addListener: fn => { onMessageListener = fn; } }
+      }
+    },
+    Date: { now: () => now },
+    setTimeout: (fn, delay = 0) => {
+      const entry = { fn, delay };
+      timers.push(entry);
+      return entry;
+    },
+    clearTimeout: entry => {
+      const idx = timers.indexOf(entry);
+      if (idx >= 0) timers.splice(idx, 1);
+    }
+  });
+
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const drainAll = async () => {
+    for (let step = 0; step < 200; step += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (!timers.length) break;
+      const next = timers.shift();
+      now += Math.max(next.delay || 0, 1);
+      next.fn();
+    }
+  };
+
+  let capturedBeforeSend = '';
+  const origClick = sendButton.click;
+  sendButton.click = () => {
+    capturedBeforeSend = composer.value;
+    origClick();
+  };
+
+  // First analysis on reused tab (req-1).
+  const res1 = await new Promise(resolve => onMessageListener({
+    type: 'RUN_AI_ANALYSIS',
+    requestId: 'req-1',
+    runId: 'run-1',
+    skillName: '$lead-analyzer',
+    dataText: 'Company: example.com\n\nprofile url,heading,title,description'
+  }, {}, resolve));
+  assert.equal(res1.accepted, true);
+  await drainAll();
+
+  assert.equal(sendClicks, 1);
+  assert.equal(capturedBeforeSend, '$lead-analyzer\n\nCompany: example.com\n\nprofile url,heading,title,description');
+  assert.equal(runtimeMessages.filter(m => m.type === 'AI_ANALYSIS_STATUS' && m.done).length, 1);
+
+  // Duplicate delivery of req-1 is ignored.
+  await new Promise(resolve => onMessageListener({
+    type: 'RUN_AI_ANALYSIS',
+    requestId: 'req-1',
+    runId: 'run-1',
+    skillName: '$lead-analyzer',
+    dataText: 'Company: example.com'
+  }, {}, resolve));
+  await drainAll();
+  assert.equal(sendClicks, 1);
+
+  // Second analysis on the SAME reused tab with req-2 runs cleanly.
+  await new Promise(resolve => onMessageListener({
+    type: 'RUN_AI_ANALYSIS',
+    requestId: 'req-2',
+    runId: 'run-2',
+    skillName: '$lead-analyzer',
+    dataText: 'Company: second.com'
+  }, {}, resolve));
+  await drainAll();
+  assert.equal(sendClicks, 2);
+  assert.equal(capturedBeforeSend, '$lead-analyzer\n\nCompany: second.com');
+});
