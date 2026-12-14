@@ -643,7 +643,7 @@ async function openMonitorWindow(state, { focus = true, forceNew = false } = {})
   const createOptions = {
     url: monitorUrl,
     type: 'popup',
-    width: 1120,
+    width: 840,
     height: 820,
     focused: focus
   };

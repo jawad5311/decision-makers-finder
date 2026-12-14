@@ -249,7 +249,7 @@ test('opens dedicated Google search window first then shows log window, and type
   assert.match(h.createdWindows[0].url, /example\.com%20owner#dmf-run=.+&dmf-query=0$/);
 
   assert.match(h.createdWindows[1].url, /^chrome-extension:\/\/test-ext\/monitor\.html\?runId=/);
-  assert.equal(h.createdWindows[1].width, 1120);
+  assert.equal(h.createdWindows[1].width, 840);
   assert.equal(h.createdWindows[1].height, 820);
   assert.equal(h.createdWindows[1].focused, true);
 
