@@ -501,7 +501,8 @@ async function openTabAndFocus(state, url) {
 }
 
 function normalizePathForMatch(pathname) {
-  const clean = String(pathname || '/').replace(/\/+$/, '');
+  const stripped = String(pathname || '/').replace(/^\/u\/\d+(?=\/|$)/, '') || '/';
+  const clean = stripped.replace(/\/+$/, '');
   return clean || '/';
 }
 

@@ -1030,3 +1030,24 @@ test('OPEN_AI_ANALYSIS opens a new tab when only an unrelated path on the same o
   assert.notEqual(res.tabId, 51);
   assert.equal(h.created.at(-1).url, 'https://chatgpt.com/g/g-custom');
 });
+
+test('OPEN_AI_ANALYSIS reuses an open Gemini tab even with /u/<index>/ account prefix in URL', async () => {
+  const h = harness({
+    withRuntimeGetUrl: true,
+    initialTabs: [
+      { id: 63, windowId: 1, index: 0, active: false, url: 'https://gemini.google.com/u/1/app/conversation-999' }
+    ]
+  });
+  await h.setStorage({ aiChatUrl: 'https://gemini.google.com/u/1/app', aiSkillName: '@decision-makers' });
+
+  await start(h, ['owner']);
+  const link = 'https://www.linkedin.com/in/dana/';
+  await results(h, lastSearchTabId(h), [link], [{ link, heading: 'Dana', div1: 'CMO', div2: 'Example' }]);
+  const runId = h.state().runId;
+
+  const res = await h.message({ type: 'OPEN_AI_ANALYSIS', runId });
+  assert.equal(res.opened, true);
+  assert.equal(res.reused, true);
+  assert.equal(res.tabId, 63);
+  assert.ok(h.sentMessages.some(m => m.id === 63 && m.message?.type === 'RUN_AI_ANALYSIS'));
+});

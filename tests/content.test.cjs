@@ -495,3 +495,135 @@ test('content.js RUN_AI_ANALYSIS types skill name, pastes data, submits without 
   assert.equal(sendClicks, 2);
   assert.equal(capturedBeforeSend, '$lead-analyzer\n\nCompany: second.com');
 });
+
+test('content.js runs AI analysis on gemini.google.com without being blocked by Google Search detection', async () => {
+  const parsedUrl = new URL('https://gemini.google.com/app');
+  const runtimeMessages = [];
+  let sendClicks = 0;
+
+  let textContent = '';
+  const composer = {
+    tagName: 'DIV',
+    get innerText() { return textContent; },
+    get textContent() { return textContent; },
+    get innerHTML() { return `<p>${textContent}</p>`; },
+    disabled: false,
+    readOnly: false,
+    isConnected: true,
+    childNodes: [],
+    focus: () => {},
+    click: () => {},
+    contains: () => false,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ width: 520, height: 48 }),
+    closest: () => null,
+    querySelector: () => null,
+    appendChild: node => {
+      textContent += node?.text || '\n';
+      return node;
+    },
+    dispatchEvent: () => true
+  };
+  const sendButton = {
+    disabled: false,
+    isConnected: true,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ width: 44, height: 36 }),
+    closest: () => null,
+    click: () => {
+      sendClicks += 1;
+    }
+  };
+
+  let now = 1000;
+  const timers = [];
+
+  const context = vm.createContext({
+    window: {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      scrollTo: () => {},
+      getSelection: () => null
+    },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' }),
+    document: {
+      readyState: 'complete',
+      activeElement: null,
+      body: { innerText: '', appendChild: () => {} },
+      head: { appendChild: () => {} },
+      documentElement: { appendChild: () => {} },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: sel => {
+        if (sel === 'rich-textarea [contenteditable="true"]' || sel === '.ql-editor[contenteditable="true"]') return [composer];
+        if (sel === 'button.send-button') return [sendButton];
+        return [];
+      },
+      createTextNode: t => ({ text: t }),
+      createElement: () => ({ id: '', style: {}, setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {}, remove: () => {} }),
+      createElementNS: () => ({ setAttribute: () => {}, innerHTML: '' })
+    },
+    location: {
+      href: parsedUrl.href,
+      hostname: parsedUrl.hostname,
+      pathname: parsedUrl.pathname,
+      search: parsedUrl.search,
+      hash: parsedUrl.hash,
+      origin: parsedUrl.origin
+    },
+    URL,
+    URLSearchParams,
+    HTMLTextAreaElement: { prototype: {} },
+    HTMLInputElement: { prototype: {} },
+    KeyboardEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    MouseEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    InputEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    Event: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
+    chrome: {
+      storage: {
+        local: { get: (_d, cb) => cb({ enabled: true, showFloatingButton: true, queries: ['owner'], blacklist: [], decisionMakerRunState: { running: false, phase: 'idle' }, decisionMakerRuns: {} }) },
+        onChanged: { addListener: () => {} }
+      },
+      runtime: {
+        sendMessage: async msg => {
+          runtimeMessages.push(msg);
+          if (msg.type === 'GET_AI_ANALYSIS_CONTEXT') {
+            return {
+              active: true,
+              requestId: 'gem-req-1',
+              runId: 'run-gem-1',
+              skillName: '@decision-makers',
+              dataText: 'Company: example.com'
+            };
+          }
+          return { ok: true };
+        },
+        onMessage: { addListener: () => {} }
+      }
+    },
+    Date: { now: () => now },
+    setTimeout: (fn, delay = 0) => {
+      const entry = { fn, delay };
+      timers.push(entry);
+      return entry;
+    },
+    clearTimeout: entry => {
+      const idx = timers.indexOf(entry);
+      if (idx >= 0) timers.splice(idx, 1);
+    }
+  });
+
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+  for (let step = 0; step < 250; step += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (!timers.length) break;
+    const next = timers.shift();
+    now += Math.max(next.delay || 0, 1);
+    next.fn();
+  }
+
+  assert.equal(runtimeMessages.some(m => m.type === 'GET_AI_ANALYSIS_CONTEXT'), true, 'gemini.google.com must request AI analysis context');
+  assert.equal(textContent, '@decision-makers\n\nCompany: example.com');
+  assert.equal(sendClicks, 1);
+  assert.equal(runtimeMessages.some(m => m.type === 'AI_ANALYSIS_STATUS' && m.done), true);
+});

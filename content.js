@@ -45,7 +45,8 @@
       (runState.searchTabId === searchPageTabId || (runState.searchTabIds || []).includes(searchPageTabId));
   }
 
-  const isGooglePage = () => /(^|\.)google\./i.test(location.hostname);
+  const isGoogleSearchPage = () => /^(www\.)?google\.[a-z.]+$/i.test(location.hostname);
+  const isAnyGoogleDomain = () => /(^|\.)google\./i.test(location.hostname);
   const isYouTubePage = () => location.hostname === 'youtube.com' || location.hostname.endsWith('.youtube.com');
   const isLinkedInPage = () => location.hostname === 'linkedin.com' || location.hostname.endsWith('.linkedin.com');
   const cleanDomain = () => location.hostname.replace(/^www\./i, '');
@@ -64,7 +65,7 @@
   }
 
   function getPageRun() {
-    if (isGooglePage() && searchPageRunId) {
+    if (isGoogleSearchPage() && searchPageRunId) {
       return allRuns[searchPageRunId] || (runState?.runId === searchPageRunId ? runState : null);
     }
     const host = cleanDomain().toLowerCase();
@@ -88,7 +89,7 @@
   }
 
   function canShowStartButton() {
-    return enabled && showFloatingButton && !isGooglePage() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted() && !isOrchestratorBridgePage();
+    return enabled && showFloatingButton && !isAnyGoogleDomain() && !isYouTubePage() && !isLinkedInPage() && !isBlacklisted() && !isOrchestratorBridgePage();
   }
 
   function ensureStyles() {
@@ -357,7 +358,7 @@
   }
 
   async function reportGooglePage() {
-    if (!enabled || !isGooglePage() || googlePageReported || googlePageProcessing) return;
+    if (!enabled || !isGoogleSearchPage() || googlePageReported || googlePageProcessing) return;
     const marker = new URLSearchParams(location.hash.slice(1));
     const hasMarker = Boolean(marker.get('dmf-run') && marker.has('dmf-query') && location.pathname === '/search');
     const activeGooglePage = hasAnyActiveSearchRun() &&
@@ -424,7 +425,7 @@
       poll();
     };
     const poll = () => {
-      if (!canProcessGooglePage() || googlePageReported || !isGooglePage()) {
+      if (!canProcessGooglePage() || googlePageReported || !isGoogleSearchPage()) {
         detachLoadListener();
         clearTimeout(pollTimer);
         activePollTrigger = null;
@@ -901,7 +902,7 @@
   }
 
   async function runAiAnalysisAutomation(directContext = null) {
-    if (aiAutomationRunning || isGooglePage()) return;
+    if (aiAutomationRunning || isGoogleSearchPage()) return;
     let context = directContext;
     if (!context) {
       try {
