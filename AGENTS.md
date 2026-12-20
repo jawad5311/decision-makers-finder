@@ -7,4 +7,5 @@ Decision Makers Finder is a Manifest V3 browser extension that collects LinkedIn
 ## Instructions
 
 - Whenever a complete feature or sub-feature is developed, commit the changes and push them to GitHub.
-- Whenever any skill is updated in the project (`.agents/skills/`), also update its global version, and whenever a global skill is updated, also update the project copy in `.agents/skills/` so both stay in sync.
+- When the user asks to update a skill, first check for its global version. If a global version exists, update the global skill first, and then copy/sync all of its contents to the matching skill inside the project's `.agents/skills/` folder (if available) so the project copy matches the global version.
+- For requested changes in GoHighLevel or Google Sheets, first verify that an API endpoint or API-backed connector supports the specific change, then use it to make the change and verify the result. Browser permission defaults to false. If the API or connector cannot complete the change because the endpoint is unavailable, access is denied, or the request fails, explain the blocker and ask the user for permission before using the browser. Use the browser only after the user explicitly grants permission for that task.
