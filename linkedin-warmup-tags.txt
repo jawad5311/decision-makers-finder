@@ -1,0 +1,3 @@
+# Tags to apply when running the ready-for-linkedin-warmup skill.
+# Add one tag per line (or comma-separated). Blank lines and lines starting with # are ignored.
+status--ready-for-linkedin-warmup
