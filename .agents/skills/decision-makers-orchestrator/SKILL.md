@@ -1,18 +1,18 @@
 ---
 name: decision-makers-orchestrator
-description: End-to-end website-first decision-maker research orchestrator. Takes one or more YouTube channel URLs (looking up the channel's Website from the Google Sheet first) or company URLs, browses the official website and sitemap first to find decision makers and LinkedIn URLs, runs targeted Google searches for website-discovered people missing LinkedIn URLs, falls back to the Decision Makers Finder Chrome extension designation search only when fewer than 3 high-priority matches are confirmed, displays the final ranked tables (including Relevant contacts on-screen), and upserts only confirmed Decision Maker contacts under the channel's row in the Google Sheet configured in google-sheet-url.txt via OAuth.
+description: Research and rank decision makers for YouTube channels with optional paired websites or standalone companies using website-first research and the Chrome extension as fallback. Automatically sync confirmed decision makers to Google Sheets under ADD NEW CHANNELS BELOW.
 ---
 
 # Decision Makers Orchestrator
 
-Automate the complete **website-first** decision-maker research pipeline for a target YouTube channel or company URL (or list of URLs) without interrupting the user's active work, and sync the evaluated results to Google Sheets (do **not** upload to CRM).
+Automate the complete decision-maker research pipeline for a target company URL (or list of company URLs) without interrupting the user's active work, and sync the evaluated results to Google Sheets (do **not** upload to CRM).
 
 ## Prerequisites
 
 Before running, the project workspace (`decision-makers-finder`) provides:
 - The unpacked Chrome extension loaded in the user's real Chrome browser (reloaded after extension updates).
-- `orchestrator/run-search.mjs` — triggers the Chrome extension via a loopback bridge to run Google searches in a minimized real-Chrome window (used for targeted person LinkedIn lookups in Step 2 and full designation searches in Step 3 when needed).
-- `orchestrator/google-sheets.mjs` — handles Google OAuth 2.0 authorization and Google Sheets API v4 lookups/syncs.
+- `orchestrator/run-search.mjs` — triggers the Chrome extension via a loopback bridge to run Google searches in a minimized real-Chrome window.
+- `orchestrator/google-sheets.mjs` — handles Google OAuth 2.0 authorization and Google Sheets API v4 sync.
 - `google-sheet-url.txt` — contains the target Google Sheet URL (optional `#gid=<tab-id>` to select a tab).
 - `chrome-profile-email.txt` — optional file containing the Google email of the Chrome profile to run searches in (if empty, auto-detects the Chrome profile where the extension is installed or falls back to `Default`).
 - `oauth/client_secret.json` and `oauth/token.json` — Google Desktop OAuth credentials and saved refresh token (both gitignored).
@@ -27,13 +27,13 @@ Before running, the project workspace (`decision-makers-finder`) provides:
    - If `oauthClientConfigured` is `true` and `oauthAuthorized` is `false`, ask the user if they want to authorize now or run `node orchestrator/google-sheets.mjs auth`.
    - If `sheetUrlConfigured` is `false` or `oauthClientConfigured` is `false`, inform the user what is missing.
 2. **If the user supplied a YouTube channel URL (or `@handle`):**
-   Look up the channel's first matching row in the Google Sheet to fetch its `Website` and `Business Name`:
+   Look up the channel's first matching row in the Google Sheet for channel metadata even when a website is supplied:
    ```powershell
    node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
    ```
-   - Use the returned `domain` (normalized from the `Website` column) and `businessName` for Steps 1–4, and preserve `channelUrl` for Step 4 sync.
-   - Also inspect the returned `upworkJobDesc`, `channelCategory`, and `niche` (when available) to help determine whether the channel is a podcast.
-   - If `found` is `false` or `website` is empty (and the user did not supply a website URL directly), stop and tell the user so they can confirm the channel URL or provide the website directly.
+   - Pair each channel with its own supplied website. Use the complete supplied URL in website and its normalized hostname in domain. Otherwise use lookup website and domain. Keep the channelUrl and channel name (businessName) for sync.
+   - Also inspect the returned `upworkJobDesc`, `channelCategory`, and `niche` (when available) to help determine whether the channel is a podcast before running Step 1.
+   - If neither source provides a website, ask the user for it before researching or syncing this channel. A missing channel row is fine with a supplied website.
 3. **If the user supplied a company website URL directly:**
    Normalize it to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
 
@@ -113,6 +113,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    {
      "channelUrl": "https://www.youtube.com/@TargetChannel",
      "company": "Target Company Name",
+     "website": "https://example.com/",
      "domain": "example.com",
      "confirmed": [
        {
@@ -120,10 +121,10 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
          "tier": 1,
          "person": "Jane Smith",
          "linkedinUrl": "https://www.linkedin.com/in/jane-smith/",
-         "relevantTitle": "CMO",
+         "relevantTitle": "Chief Marketing Officer",
          "relevancy": "Decision Maker",
-         "verification": "Confirmed from company website",
-         "linkAnalysis": "Listed as CMO on example.com/team with her LinkedIn profile linked directly on her bio card."
+         "verification": "Confirmed from supplied data",
+         "linkAnalysis": "Heading and title state CMO at Target Company Name."
        }
      ],
      "unconfirmed": [
@@ -142,12 +143,13 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    ```
    - Include `channelUrl` whenever a YouTube channel URL is provided so the sync script locates the channel's existing row(s) in `YouTube Channel Link` (otherwise it falls back to matching `Website`).
    - By default, **only `confirmed` contacts with `relevancy: "Decision Maker"` are uploaded to the Google Sheet**. Contacts with `relevancy: "Relevant"` (and `unconfirmed` profiles) are **not** synced to the sheet—display them only in the final output tables so the user can add them manually if desired.
-2. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
+2. Always run sync before presenting results. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
    ```powershell
    node orchestrator/google-sheets.mjs sync --input runs/<handle>/evaluated_profiles.json
    ```
-   - Automatically filters to `Decision Maker` contacts only (skipping `Relevant` contacts), finds all existing rows for the channel, matches existing contacts by `LinkedIn` URL (updating matched rows in place without overwriting emails/phones/channel columns), and inserts new rows directly underneath the channel block for unmatched `Decision Maker` contacts (extracting First/Last Name from the LinkedIn URL slug if a name is unavailable).
-   - Populates `First Name`, `Last Name`, `Relevancy` (`Decision Maker`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (leaving all other columns blank for now).
+   - For YouTube runs, match only the supplied channel in `YouTube Channel Link`. Use its first matching row as the source, leaving it in place. Copy only YouTube Channel Name (legacy Business Name), YouTube Channel Link, Lead Source, Upwork Job Desc and Other Links when available, plus Website and the contact's First Name, Last Name, Relevancy, Title / Role and LinkedIn. Use the full user-provided website first, otherwise the first available Website for that channel. Ask for the website if missing. For a new channel use the supplied link, known channel name and provided website.
+   - Insert one row per new confirmed Decision Maker immediately below the unique column A marker `ADD NEW CHANNELS BELOW` (find it by text each run). Update existing LinkedIn matches in place, preserving unrelated fields. Stop and report missing or ambiguous markers. Standalone website runs retain domain-based sync.
+   - Verify added rows via lookup and report any failure explicitly. Never claim a successful write based on the on-screen table alone.
 
 ## Step 5: Present final output to the user
 

@@ -51,20 +51,17 @@ Optional flags:
 - `--sheet-name "<tab>"` — target a specific tab by title instead of `gid` / first tab.
 - `--allow-duplicates` — disable duplicate skipping when appending to an unmatched sheet.
 
-### Channel-row upsert behavior
-1. Filters evaluated contacts to **`Decision Maker` only** by default (skipping `Relevant` contacts so they are only displayed in chat output unless `--include-relevant` is passed).
-2. Finds all existing rows matching the channel's `YouTube Channel Link` (or `Website` fallback).
-3. For each qualifying `Decision Maker` contact, checks the `LinkedIn` column across those matching rows:
-   - **LinkedIn match found**: updates only the contact fields in place (`First Name`, `Last Name`, `Relevancy`, `Title / Role`, `LinkedIn`, plus channel fields `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `Lead Type` if blank) without overwriting existing emails, phones, or tags.
-   - **No LinkedIn match**: inserts new rows directly underneath the channel's row block via `insertDimension` (`ROWS`) and writes the new contact data.
-4. If a contact's name is missing or `Name unavailable`, extracts `First Name` and `Last Name` from the LinkedIn `/in/<slug>` URL (stripping trailing numeric/hash IDs).
-5. Currently writes these 11 columns per new contact (leaving all other columns blank): `First Name`, `Last Name`, `Relevancy` (`Decision Maker`), `Title / Role`, `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, `LinkedIn`, and `Lead Type` (copying `Business Name`, `YouTube Channel Link`, `Subscribers`, `Website`, `Country`, and `Lead Type` from the main channel row).
+### Channel sync
+For YouTube runs, match only the supplied channel in `YouTube Channel Link`. Use its first matching row as the source, leaving it in place. Copy only YouTube Channel Name (legacy Business Name), YouTube Channel Link, Lead Source, Upwork Job Desc and Other Links when available, plus Website and the contact's First Name, Last Name, Relevancy, Title / Role and LinkedIn. Use the full user-provided website first, otherwise the first available Website for that channel. Ask for the website if missing. For a new channel use the supplied link, known channel name and provided website.
+   - Insert one row per new confirmed Decision Maker immediately below the unique column A marker `ADD NEW CHANNELS BELOW` (find it by text each run). Update existing LinkedIn matches in place, preserving unrelated fields. Stop and report missing or ambiguous markers. Standalone website runs retain domain-based sync.
+
+Pass the full user URL in payload.website and the normalized hostname in domain. Never infer a missing website from the channel name. Use lookup after sync to verify the contacts.
 
 ## Columns in the Google Sheet
 
-Rows are mapped dynamically by Row 1 header names (if row 1 of the target tab is empty, these 31 headers are written automatically):
+Rows are mapped dynamically by Row 1 header names (for standalone domain runs if row 1 is empty, these 31 headers are written automatically):
 
-`First Name | Last Name | eMail | Additional eMails | eMail Source | Phone | Relevancy | Title / Role | Business Name | YouTube Channel Link | Channel Category | Lead Source | Subscribers | Niche | Website | Country | LinkedIn | LinkedIn Activity | Lead Type | Upwork Job Desc | Good Points | Issues | Facebook Link | Instagram Link | Tiktok Link | Other Links | Lead Submitted By | Tags | GHL Contact ID | Analysis Date | Comments`
+`First Name | Last Name | eMail | Additional eMails | eMail Source | Phone | Relevancy | Title / Role | YouTube Channel Name | YouTube Channel Link | Channel Category | Lead Source | Subscribers | Niche | Website | Country | LinkedIn | LinkedIn Activity | Lead Type | Upwork Job Desc | Good Points | Issues | Facebook Link | Instagram Link | Tiktok Link | Other Links | Lead Submitted By | Tags | GHL Contact ID | Analysis Date | Comments`
 
 ## One-time Google Cloud Console setup (if `oauth/client_secret.json` is missing)
 
