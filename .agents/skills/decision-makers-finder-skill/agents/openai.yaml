@@ -1,5 +1,4 @@
 interface:
   display_name: "Decision Makers Finder skill"
-  short_description: "Rank LinkedIn contacts by role and company relevance"
-  default_prompt: "Given a company name and LinkedIn profile search results, identify and rank the most relevant decision makers using the configured role priority."
-
+  short_description: "Website-first decision-maker discovery and role-priority LinkedIn ranking"
+  default_prompt: "Given a company website (and optional LinkedIn search results), browse the website and sitemap first to find decision makers and their LinkedIn URLs, run targeted Google person searches only for missing LinkedIn URLs, fall back to extension designation results only when fewer than 3 priority matches are confirmed, and rank confirmed matches by role priority."
