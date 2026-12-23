@@ -80,9 +80,9 @@ export async function uploadDecisionMaker({ contact: details, channelName, handl
 }
 
 export function createGhlApi(config, fetchRequest = fetch) {
-  return async function api(path, body) {
+  return async function api(path, body, method = body ? 'POST' : 'GET') {
     const response = await fetchRequest(config.baseUrl + path, {
-      method: body ? 'POST' : 'GET', headers: ghlHeaders(config, Boolean(body)),
+      method, headers: ghlHeaders(config, Boolean(body)),
       body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000)
     });
     if (!response.ok) {

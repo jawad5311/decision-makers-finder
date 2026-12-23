@@ -562,20 +562,21 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   } };
   const reviewed = await syncReview(review, reviewOptions);
   assert.equal(reviewed.task.status, 'created');
+  assert.equal(reviewed.confirmedCount, 1);
   assert.equal(reviewed.unconfirmedCount, 2);
   assert.deepEqual(sheetValues.slice(2, 5).map(r => [r[0], r[6], r[28]]), [
     ['Sarah', 'Decision Maker', 'original-id'], ['Pat', 'Unconfirmed', ''], ['Lee', 'Unconfirmed', '']
   ]);
   assert.equal((await syncReview(review, reviewOptions)).sheet.addedCount, 0);
-  assert.equal((await syncReview({ ...review, unconfirmed: [] }, reviewOptions)).task.status, 'not needed');
-  assert.equal(requests, 2);
+  assert.equal((await syncReview({ ...review, unconfirmed: [] }, reviewOptions)).task.status, 'created');
+  assert.equal(requests, 3);
   const writesBeforeRetry = writes;
   const retry = await syncReview(review, { ...reviewOptions, taskOnly: true });
   assert.equal(retry.task.status, 'created');
   assert.equal(writes, writesBeforeRetry);
   sheetValues[2][2] = 'real@example.org';
   assert.equal((await syncReview(review, { ...reviewOptions, taskOnly: true })).task.status, 'unverified');
-  assert.equal(requests, 3);
+  assert.equal(requests, 4);
 
   sheetValues = [headers, source.slice(), [marker]];
   const only = { ...review, confirmed: [], unconfirmed: unconfirmed.slice(0, 1) };
@@ -585,6 +586,23 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(sheetValues[2][6], 'Unconfirmed');
   assert.equal((await syncReview(review, reviewOptions)).sheet.verified, true);
   assert.deepEqual(sheetValues.slice(2).map(row => row[0]), ['Sarah', 'Pat', 'Lee']);
+
+  const two = [...review.confirmed, second, { person: 'Jay Smith', relevantTitle: 'Owner' }];
+  for (const n of [2, 3, 4]) {
+    sheetValues = [headers, source.slice(), [marker]];
+    const confirmed = [...two, ...['Max Jones', 'Alex Ross'].slice(0, n - 2).map(person => ({ person, relevantTitle: 'CEO' }))];
+    let task;
+    const result = await syncReview({ ...review, confirmed }, {
+      ...reviewOptions, assign: async details => { task = details; return { status: 'created' }; }
+    });
+    assert.equal(result.task.status, 'created');
+    assert.equal(task.link, 'https://www.youtube.com/@HousingWire');
+    assert.equal(task.confirmedCount, n);
+    assert.equal(task.unconfirmedCount, n < 3 ? 2 : 0);
+    assert.equal(sheetValues.filter(r => r[6] === 'Decision Maker').length, n);
+    assert.equal(sheetValues.filter(r => r[6] === 'Unconfirmed').length, task.unconfirmedCount);
+    assert.equal(sheetValues.length, n + task.unconfirmedCount + 2);
+  }
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -715,22 +733,39 @@ test('Haseeb task is verified, due in one day and reused on retry', async t => {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const users = [{ id: 'h', name: 'M Haseeb', deleted: false }, { id: 'old', name: 'Haseeb', deleted: true }];
   const tasks = [];
-  const api = async (path, data) => {
+  const api = async (path, data, method) => {
     if (path === '/users/?locationId=loc') return { users };
-    if (path === '/contacts/source/tasks/t1') return { task: tasks[0] };
+    if (path === '/contacts/source/tasks/t1') {
+      if (data) {
+        assert.equal(method, 'PUT');
+        Object.assign(tasks[0], data);
+      }
+      return { task: tasks[0] };
+    }
     assert.equal(path, '/contacts/source/tasks');
     if (!data) return { tasks };
     tasks.push({ ...data, id: 't1', contactId: 'source' });
     return { task: tasks[0] };
   };
-  const run = () => ensureReviewTask({ contactId: 'source', target: 'youtube.com/@example', sheetUrl: 'https://example.org/sheet' },
-    { api, config: { locationId: 'loc' }, now: () => Date.parse('2026-12-31T08:00:00Z'), directory });
+  const run = (confirmedCount = 1, unconfirmedCount = 2) => ensureReviewTask({
+    contactId: 'source', target: 'youtube.com/@example', link: 'https://www.youtube.com/@Example',
+    confirmedCount, unconfirmedCount
+  },
+    { api, config: { locationId: 'loc' }, now: () => new Date(2026, 11, 31, 23, 55).getTime(), directory });
   assert.equal((await run()).status, 'created');
-  assert.equal(tasks[0].dueDate, '2027-01-01T08:00:00.000Z');
+  assert.equal(tasks[0].dueDate, '2027-01-01');
   assert.equal(tasks[0].assignedTo, 'h');
   assert.equal(tasks[0].completed, false);
-  assert.match(tasks[0].body, /example.org\/sheet/);
+  assert.equal(tasks[0].body, [
+    'Confirm the decision makers for the following YouTube channel.', '',
+    'https://www.youtube.com/@Example', '',
+    '1 confirmed profile', '2 unconfirmed profiles', '',
+    'After reviewing the channel, move it to the next stage manually.'
+  ].join('\n'));
   assert.equal((await run()).status, 'reused');
+  assert.equal((await run(3, 0)).status, 'updated');
+  assert.match(tasks[0].body, /3 confirmed profiles\n0 unconfirmed profiles/);
+  assert.equal(tasks[0].dueDate, '2027-01-01');
   tasks[0].assignedTo = 'wrong';
   await assert.rejects(run(), /verify/);
   users.push({ id: 'other', name: 'Haseeb' });

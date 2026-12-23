@@ -8,7 +8,28 @@ import {
 } from './google-sheets.mjs';
 import { createGhlApi, loadConfig, withUploadState } from './upload-contact.mjs';
 
-export async function ensureReviewTask({ contactId, target, sheetUrl }, {
+function tomorrow(now) {
+  const date = new Date(now);
+  date.setDate(date.getDate() + 1);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(n => String(n).padStart(2, '0')).join('-');
+}
+
+function reviewBody(link, confirmedCount, unconfirmedCount, channel) {
+  const count = (n, label) => n + ' ' + label + (n === 1 ? ' profile' : ' profiles');
+  return [
+    'Confirm the decision makers for the following ' + (channel ? 'YouTube channel.' : 'company.'),
+    '',
+    link,
+    '',
+    count(confirmedCount, 'confirmed'),
+    count(unconfirmedCount, 'unconfirmed'),
+    '',
+    'After reviewing the ' + (channel ? 'channel' : 'company') + ', move it to the next stage manually.'
+  ].join('\n');
+}
+
+export async function ensureReviewTask({ contactId, target, link, confirmedCount, unconfirmedCount }, {
   api, config, now = Date.now, directory = join(homedir(), '.decision-makers-finder', 'review-tasks')
 } = {}) {
   if (!/^[\w-]+$/.test(contactId || '')) throw new Error('Missing or invalid source GHL contact ID.');
@@ -19,28 +40,36 @@ export async function ensureReviewTask({ contactId, target, sheetUrl }, {
   if (matches.length !== 1 || !matches[0].id) throw new Error('Expected one active Haseeb in the GHL location.');
   const [user] = matches;
   const path = '/contacts/' + contactId + '/tasks';
-  const title = 'Review unconfirmed profiles for ' + target;
-  const body = [
-    'Check the profiles marked Unconfirmed for ' + target + ' in the sheet.',
-    'Verify each person’s company, role and LinkedIn profile. Record your findings in the sheet.',
-    sheetUrl
-  ].join('\n');
+  const title = 'Confirm decision makers for ' + target;
+  const legacyTitle = 'Review unconfirmed profiles for ' + target;
+  const body = reviewBody(link, confirmedCount, unconfirmedCount, target.startsWith('youtube.com/'));
   return withUploadState(directory, JSON.stringify([config.locationId, contactId, target]), async () => {
     const { tasks } = await api(path);
-    const open = tasks.filter(t => t.title === title && t.completed === false);
+    const open = tasks.filter(t => [title, legacyTitle].includes(t.title) && t.completed === false);
     if (open.length > 1) throw new Error('Multiple open review tasks found. Check GHL before retrying.');
-    const dueDate = new Date(Math.floor(now() / 1000) * 1000 + 86400000).toISOString();
-    const current = open[0] ?? (await api(path, {
-      title, body, dueDate, assignedTo: user.id, completed: false
-    })).task;
-    if (!current?.id) throw new Error('Missing GHL task ID. Check the task list before retrying.');
-    const { task } = await api(path + '/' + encodeURIComponent(current.id));
-    if (task?.id !== current.id || task.title !== title || task.assignedTo !== user.id ||
+    const [existing] = open;
+    if (existing && (existing.assignedTo !== user.id || !existing.id || !Date.parse(existing.dueDate))) {
+      throw new Error('Cannot verify the existing task owner or deadline. Inspect GHL before retrying.');
+    }
+    const dueDate = existing?.dueDate ?? tomorrow(now());
+    const details = { title, body, dueDate, assignedTo: user.id, completed: false };
+    let id = existing?.id;
+    let status = 'reused';
+    if (!existing) {
+      id = (await api(path, details)).task?.id;
+      status = 'created';
+    } else if (existing.title !== title || existing.body !== body) {
+      await api(path + '/' + encodeURIComponent(id), details, 'PUT');
+      status = 'updated';
+    }
+    if (!id) throw new Error('Missing GHL task ID. Check the task list before retrying.');
+    const { task } = await api(path + '/' + encodeURIComponent(id));
+    if (task?.id !== id || task.title !== title || task.body !== body || task.assignedTo !== user.id ||
         task.completed !== false || (task.contactId && task.contactId !== contactId) ||
-        !Number.isFinite(Date.parse(task.dueDate)) || (!open.length && Date.parse(task.dueDate) !== Date.parse(dueDate))) {
+        !Number.isFinite(Date.parse(task.dueDate)) || task.dueDate.slice(0, 10) !== dueDate.slice(0, 10)) {
       throw new Error('Could not verify the review task, assignee or due date. Inspect GHL before retrying.');
     }
-    return { status: open.length ? 'reused' : 'created', id: task.id, assignedTo: user.name, dueDate: task.dueDate };
+    return { status, id, assignedTo: user.name, dueDate: task.dueDate };
   });
 }
 
@@ -58,7 +87,7 @@ function inspect(sheet, channel, target) {
     key: personKey(row[col('first name')], row[col('last name')], row[col('linkedin')]),
     name: personKey(row[col('first name')], row[col('last name')]),
     eligible: isShortlisted(row[col('email')]),
-    relevance: String(row[col('relevancy')] || '').trim().toLowerCase(),
+    relevance: String(row[col('relevancy')] || ''),
     id: String(row[col('ghl contact id')] || '').trim()
   }));
 }
@@ -66,30 +95,39 @@ function inspect(sheet, channel, target) {
 export async function syncReview(payload, {
   sheetOptions = {}, read = readContactSheet, sync = appendEvaluatedRows, assign = ensureReviewTask, taskOnly = false
 } = {}) {
-  const channel = normalizeChannelUrl(payload.channelUrl || payload.youtubeChannelLink || payload.youtube);
+  const rawChannel = String(payload.channelUrl || payload.youtubeChannelLink || payload.youtube || '').trim();
+  const channel = normalizeChannelUrl(rawChannel);
   const target = channel || normalizeDomainForDedup(payload.website || payload.domain);
   if (!target || !Array.isArray(payload.confirmed) || !Array.isArray(payload.unconfirmed)) {
     throw new Error('Supply a channel or domain and both confirmed and unconfirmed arrays.');
   }
-  const confirmed = payload.confirmed.filter(c => resolveRelevancy(c) === 'Decision Maker');
+  const confirmedKeys = new Set();
+  const confirmed = payload.confirmed.filter(c => {
+    if (resolveRelevancy(c) !== 'Decision Maker') return false;
+    const key = identity(c);
+    if (!key) throw new Error('Confirmed contact needs a name or LinkedIn URL.');
+    if (confirmedKeys.has(key)) return false;
+    confirmedKeys.add(key);
+    return true;
+  });
   const seen = new Set(payload.confirmed.map(identity));
   const confirmedNames = new Set(payload.confirmed.map(c => {
     const { firstName, lastName } = resolveContactName(c);
     return personKey(firstName, lastName);
   }));
   let sourceId;
-  if (payload.unconfirmed.length) {
+  if (payload.unconfirmed.length || confirmed.length) {
     const previous = inspect(await read(sheetOptions), channel, target);
     sourceId = previous[0]?.id;
     for (const row of previous) {
-      if (row.relevance === 'decision maker') {
+      if (row.relevance.trim().toLowerCase() === 'decision maker') {
         seen.add(row.key);
         confirmedNames.add(row.name);
       }
     }
   }
   const pending = [];
-  for (const c of payload.unconfirmed) {
+  for (const c of confirmed.length >= 3 ? [] : payload.unconfirmed) {
     const key = identity(c);
     if (!key) throw new Error('Unconfirmed profile needs a name or LinkedIn URL.');
     if (seen.has(key) || confirmedNames.has(key)) continue;
@@ -101,13 +139,17 @@ export async function syncReview(payload, {
     ...sheetOptions, includeRelevant: true,
     payload: { ...payload, confirmed: [...confirmed, ...pending], unconfirmed: [] }
   });
-  const result = { sheet, unconfirmedCount: pending.length, task: { status: 'not needed' } };
-  if (sheet.skippedReason || !pending.length) return result;
+  const result = { sheet, confirmedCount: confirmed.length, unconfirmedCount: pending.length, task: { status: 'not needed' } };
+  if (sheet.skippedReason || (!pending.length && !confirmed.length)) return result;
 
   try {
     const snapshot = await read(sheetOptions);
     const rows = inspect(snapshot, channel, target);
-    if (!pending.every(c => rows.some(row => row.key === identity(c) && row.relevance === 'unconfirmed'))) {
+    const saved = (c, label) => rows.some(row => row.key === identity(c) && row.relevance === label);
+    if (!confirmed.every(c => saved(c, 'Decision Maker'))) {
+      throw new Error('Confirmed decision makers could not be verified in the sheet.');
+    }
+    if (!pending.every(c => saved(c, 'Unconfirmed'))) {
       throw new Error('Unconfirmed profiles could not be verified in the sheet.');
     }
     if (channel && (!rows[0]?.eligible || rows[0].id !== sourceId)) {
@@ -116,8 +158,11 @@ export async function syncReview(payload, {
     const ids = new Set(rows.map(r => r.id).filter(Boolean));
     const contactId = channel ? rows[0]?.id : ids.size === 1 ? [...ids][0] : '';
     if (!contactId) throw new Error('No unambiguous source GHL contact ID. No CRM contact was created.');
-    const sheetUrl = snapshot.urlInfo.url.split('#')[0] + '#gid=' + snapshot.target.sheetId;
-    result.task = await assign({ contactId, target, sheetUrl });
+    // Preserve case-sensitive YouTube channel IDs when converting handles and bare links.
+    const link = channel
+      ? 'https://www.youtube.com/' + rawChannel.replace(/^(?:https?:\/\/)?(?:(?:www|m)\.)?youtube\.com\//i, '').split(/[?#]/)[0]
+      : 'https://' + target;
+    result.task = await assign({ contactId, target, link, confirmedCount: confirmed.length, unconfirmedCount: pending.length });
   } catch (error) {
     result.task = { status: 'unverified', error: error.message };
   }
