@@ -38,7 +38,7 @@ node orchestrator/review.mjs "runs/<handle-or-domain>/evaluated_profiles.json"
 
 The command uses the existing sheet configuration and sync. Confirmed Decision Makers come first. Confirmed Relevant contacts stay on screen. Count distinct confirmed Decision Makers only. With fewer than three, also sync the remaining unresolved people using the exact dropdown value `Unconfirmed` in Relevancy. With three or more, sync only confirmed Decision Makers. Leave older rows intact and keep skipped profiles in the research output. Preserve the base channel movement, source ID, duplicate checks and compact formatting.
 
-After verifying the saved profiles, assign one review task per target to Haseeb even when three or more confirmed Decision Makers exclude all unconfirmed profiles. Use tomorrow’s local calendar date. Reuse the matching open task and refresh its description when counts change without extending its deadline. Use the source GHL contact ID or a unique matching contact ID for a standalone website. Skip ineligible targets and empty results. Never upload contacts, create opportunities, change pipeline stages or message anyone.
+After verifying the saved profiles, assign one review task per target to Haseeb even when three or more confirmed Decision Makers exclude all unconfirmed profiles. Set the due date to 30 hours from creation. Reuse the matching open task and refresh its description when counts change without extending its deadline. Use the source GHL contact ID or a unique matching contact ID for a standalone website. Skip ineligible targets and empty results. Never upload contacts, create opportunities, change pipeline stages or message anyone.
 
 Use this task description with the full channel link, unique counts synced in this run and correct singular or plural wording.
 
@@ -50,7 +50,7 @@ https://www.youtube.com/@Example
 1 confirmed profile
 2 unconfirmed profiles
 
-After reviewing the channel, move it to the next stage manually.
+After reviewing the channel, sync contacts with crm using the sync-with-crm-ytge-skill
 ```
 
 Show both ranked tables as applicable, the sheet link, added and updated counts, skipped targets, unconfirmed count, and the returned task status, assignee, ID and due date. Distinguish saved rows from task failures. For an unverified task, check the cause and retry only the task after resolution with `node orchestrator/review.mjs "runs/<handle-or-domain>/evaluated_profiles.json" --task-only`. Stop on an ambiguous assignee or missing contact ID. If an API fails, explain the blocker and get explicit permission before using a browser for Sheets or GoHighLevel.

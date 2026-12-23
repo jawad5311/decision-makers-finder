@@ -9,11 +9,8 @@ import {
 } from './google-sheets.mjs';
 import { createGhlApi, loadConfig, withUploadState } from './upload-contact.mjs';
 
-function tomorrow(now) {
-  const date = new Date(now);
-  date.setDate(date.getDate() + 1);
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map(n => String(n).padStart(2, '0')).join('-');
+function dueIn30Hours(now) {
+  return new Date(now + 30 * 60 * 60 * 1000).toISOString();
 }
 
 function reviewBody(link, confirmedCount, unconfirmedCount, channel) {
@@ -26,7 +23,7 @@ function reviewBody(link, confirmedCount, unconfirmedCount, channel) {
     count(confirmedCount, 'confirmed'),
     count(unconfirmedCount, 'unconfirmed'),
     '',
-    'After reviewing the ' + (channel ? 'channel' : 'company') + ', move it to the next stage manually.'
+    'After reviewing the ' + (channel ? 'channel' : 'company') + ', sync contacts with crm using the sync-with-crm-ytge-skill'
   ].join('\n');
 }
 
@@ -52,7 +49,7 @@ export async function ensureReviewTask({ contactId, target, link, confirmedCount
     if (existing && (existing.assignedTo !== user.id || !existing.id || !Date.parse(existing.dueDate))) {
       throw new Error('Cannot verify the existing task owner or deadline. Inspect GHL before retrying.');
     }
-    const dueDate = existing?.dueDate ?? tomorrow(now());
+    const dueDate = existing?.dueDate ?? dueIn30Hours(now());
     const details = { title, body, dueDate, assignedTo: user.id, completed: false };
     let id = existing?.id;
     let status = 'reused';
