@@ -1,3 +1,4 @@
+import { filterDesignations } from './filter-designations.mjs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -101,6 +102,7 @@ export async function syncReview(payload, {
   if (!target || !Array.isArray(payload.confirmed) || !Array.isArray(payload.unconfirmed)) {
     throw new Error('Supply a channel or domain and both confirmed and unconfirmed arrays.');
   }
+  payload = filterDesignations(payload);
   const confirmedKeys = new Set();
   const confirmed = payload.confirmed.filter(c => {
     if (resolveRelevancy(c) !== 'Decision Maker') return false;

@@ -549,11 +549,12 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.deepEqual(sheetValues[3], unrelated);
 
   const unconfirmed = [
-    { person: 'Pat Lee', linkedinUrl: 'Not found', relevancy: 'Relevant', relevantTitle: 'Producer', rank: 1 },
+    { person: 'Pat Lee', linkedinUrl: 'Not found', relevancy: 'Relevant', relevantTitle: 'Title unavailable', rank: 1 },
     { person: 'Lee Doe', linkedinUrl: 'linkedin.com/in/lee', relevantTitle: 'Owner' },
+    { person: 'Paul Leppard', relevantTitle: 'Managing Partner', relevancy: 'Decision Maker' },
     { person: 'Sarah Connor', linkedinUrl: 'Not found' }
   ];
-  const review = { ...payload, confirmed: [second, { person: 'Bob Junior', relevancy: 'Relevant' }], unconfirmed };
+  const review = { ...payload, confirmed: [second, { person: 'Bob Junior', relevantTitle: 'Marketing Manager', relevancy: 'Relevant' }], unconfirmed };
   let requests = 0;
   const reviewOptions = { sheetOptions: options, assign: async ({ contactId }) => {
     assert.equal(contactId, 'original-id');

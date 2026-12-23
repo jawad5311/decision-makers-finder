@@ -10,8 +10,25 @@ Run in the decision-makers-finder repository. Process targets sequentially. Use 
 ## Prepare the review
 
 - For YouTube, check `eligibleSource` first. Skip ineligible channels, even with a website. Keep the supplied channel URL in `channelUrl`. Standalone websites use the domain workflow.
-- Write `runs/<handle-or-domain>/evaluated_profiles.json` with `confirmed` and `unconfirmed` arrays, using empty arrays when appropriate. Keep all unresolved profiles in the second array, including relevant ones. Exclude rejected or unrelated people. Use the actual person name and a LinkedIn profile URL or `Not found`. Preserve the original classification and evidence in the JSON and on screen.
-- Use the following command once per target, including when only unconfirmed profiles exist.
+- Write `runs/<handle-or-domain>/evaluated_profiles.json` with `confirmed` and `unconfirmed` arrays, using empty arrays when appropriate. Keep only unresolved target designations or missing titles in the second array. Exclude rejected or unrelated people. Use the actual person name and a LinkedIn profile URL or `Not found`. Preserve the original classification and evidence in the JSON and on screen.
+
+## Apply the designation filter before sync and display
+
+This rule overrides the Finder skill's secondary-role fallback and examples, even with fewer than three matches. Use the eight target tiers in `.agents/skills/decision-makers-finder-skill/SKILL.md`. Evaluate the actual current role before shortening it. For multiple roles use the highest-priority evidenced target designation. Normalize equivalent wording to the listed title. Preserve the Finder's independent podcast ownership exception only with evidence in linkAnalysis and `independentPodcastOwner: true`.
+
+- Disqualify a known off-target designation, even when the company is correct, LinkedIn is missing, or the profile was labeled Decision Maker. Managing Partner, Network Development Manager, COO and Producer alone are outside the list. Never hide a known title behind a missing-title placeholder.
+- Keep an unresolved person in **Unconfirmed profiles** only for a target designation or genuinely missing title. Use `Title unavailable` for missing titles. A target title alone does not prove employment. Continue excluding unrelated people.
+- After writing the evaluated JSON and before any sync, run the shared filter on that run file. Substitute the actual handle or domain folder.
+
+```powershell
+node orchestrator/filter-designations.mjs "runs/<handle-or-domain>/evaluated_profiles.json"
+```
+
+Read the filtered file back. Use only its confirmed and unconfirmed arrays for tables, counts and sync. Omit the unconfirmed table when empty. The disqualified array is a local audit record only. Never display those contacts, sync them, or include them in manual review. Stop on filter errors.
+
+## Sync and assign the review
+
+Use the following command once per target, including when only unconfirmed profiles exist.
 
 ```powershell
 node orchestrator/review.mjs "runs/<handle-or-domain>/evaluated_profiles.json"

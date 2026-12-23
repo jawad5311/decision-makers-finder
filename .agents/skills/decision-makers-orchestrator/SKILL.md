@@ -38,6 +38,20 @@ Before running, the project workspace (`decision-makers-finder`) provides:
 3. **If the user supplied a company website URL directly:**
    Normalize it to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
 
+## Apply the designation filter before sync and display
+
+This rule overrides the Finder skill's secondary-role fallback and examples, even with fewer than three matches. Use the eight target tiers in `.agents/skills/decision-makers-finder-skill/SKILL.md`. Evaluate the actual current role before shortening it. For multiple roles use the highest-priority evidenced target designation. Normalize equivalent wording to the listed title. Preserve the Finder's independent podcast ownership exception only with evidence in linkAnalysis and `independentPodcastOwner: true`.
+
+- Disqualify a known off-target designation, even when the company is correct, LinkedIn is missing, or the profile was labeled Decision Maker. Managing Partner, Network Development Manager, COO and Producer alone are outside the list. Never hide a known title behind a missing-title placeholder.
+- Keep an unresolved person in **Unconfirmed profiles** only for a target designation or genuinely missing title. Use `Title unavailable` for missing titles. A target title alone does not prove employment. Continue excluding unrelated people.
+- After writing the evaluated JSON and before any sync, run the shared filter on that run file. Substitute the actual handle or domain folder.
+
+```powershell
+node orchestrator/filter-designations.mjs "runs/<handle-or-domain>/evaluated_profiles.json"
+```
+
+Read the filtered file back. Use only its confirmed and unconfirmed arrays for tables, counts and sync. Omit the unconfirmed table when empty. The disqualified array is a local audit record only. Never display those contacts, sync them, or include them in manual review. Stop on filter errors.
+
 ## Step 1: Browse the official company website & sitemap FIRST (First Priority)
 
 Load and follow `decision-makers-finder-skill` (`.agents/skills/decision-makers-finder-skill/SKILL.md`). **Before running any Google search or Chrome extension**, dynamically explore the target company's official website and sitemap (no hardcoded paths):
@@ -53,13 +67,13 @@ Load and follow `decision-makers-finder-skill` (`.agents/skills/decision-makers-
 
 Run this step **only** when fewer than 3 confirmed Tier 1–8 matches with LinkedIn URLs were found in Step 1 and there are relevant website-discovered people whose LinkedIn URL was **not** linked on the website:
 
-1. Prioritize Tier 1–8 website contacts first (and key operational/podcast roles such as `Producer`, `Show Manager`, or `Host` if fewer than 3 Tier 1–8 candidates exist on the website).
+1. Prioritize Tier 1–8 website contacts. Exclude known off-target roles and keep unresolved titleless people for manual review.
 2. Run a targeted real Chrome Google search via `orchestrator/run-search.mjs` with `--raw-queries` to find each person's LinkedIn URL:
    ```powershell
    node orchestrator/run-search.mjs --domain <domain> --channel-url "<youtube-channel-url>" --raw-queries --queries "<Person Name> <Title> linkedin;;<Person Name> <Company Name> linkedin"
    ```
    (Omit `--channel-url` when researching a standalone company website.)
-3. Evaluate the returned LinkedIn results against the target company and shortlist verified matches in **Confirmed ranked matches** (place website contacts with no confirmed LinkedIn match in **Unconfirmed profiles** with `LinkedIn URL = Not found`).
+3. Evaluate the returned LinkedIn results against the target company and shortlist verified matches in **Confirmed ranked matches** (place eligible website contacts with no confirmed LinkedIn match in **Unconfirmed profiles** with `LinkedIn URL = Not found`).
 4. **Early stop check:**
    - As soon as **3 to 4** high-priority (Tier 1–8) matches are confirmed (combining Step 1 and Step 2), **stop immediately** — do **not** run Step 3 (the Decision Makers Finder Chrome extension designation search) and go straight to **Step 4 (Update Google Sheet)**.
    - Otherwise (if still fewer than 3 confirmed Tier 1–8 matches exist, or no prospects were found on the website), proceed to **Step 3**.
@@ -103,7 +117,7 @@ Before running Step 3, check `businessName`, `youtubeChannelLink`, `website`, `c
 - Merge and deduplicate extension results with any contacts already discovered in Steps 1–2.
 - Confirm Tier 1–8 target-company matches from supplied `heading`/`title`/`description` and reject/omit explicit other-company profiles. Stop immediately once **3 to 4** Tier 1–8 matches are confirmed.
 - If still fewer than 3 confirmed matches exist, verify remaining unknown supplied profiles individually via Google search using their LinkedIn URL and person name (stopping once 3–4 Tier 1–8 matches are confirmed).
-- Always use concise, natural 1–2 word single titles (e.g., `Podcast Host`, `Owner`, `Producer`, `Marketing Director` — never combined/slashed titles) and never put a company website URL in `linkedinUrl` (use a verified `linkedin.com/in/...` URL or `Not found`). Keep **Confirmed ranked matches** sorted strictly by Tiers 1–8 (followed by any verified secondary relevant contacts when fewer than 3 Tier 1–8 matches exist), and place remaining unresolved profiles in **Unconfirmed profiles** using the exact same table columns.
+- Always use concise, natural 1–2 word single titles (e.g., `Podcast Host`, `Owner`, `Founder`, `Marketing Director` — never combined/slashed titles) and never put a company website URL in `linkedinUrl` (use a verified `linkedin.com/in/...` URL or `Not found`). Keep **Confirmed ranked matches** sorted strictly by Tiers 1–8, and place eligible unresolved profiles in **Unconfirmed profiles** using the exact same table columns.
 
 ## Step 4: Update Google Sheet (`google-sheets-sync-skill`)
 
@@ -134,17 +148,17 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
          "tier": "—",
          "person": "Alex Reed",
          "linkedinUrl": "https://www.linkedin.com/in/alex-reed/",
-         "relevantTitle": "Chief Operating Officer",
+         "relevantTitle": "Head of Marketing",
          "relevancy": "Decision Maker",
          "verification": "Unconfirmed",
-         "linkAnalysis": "Listed on target website as COO; outside the 8-tier priority list."
+         "linkAnalysis": "Website lists Head of Marketing. LinkedIn identity still needs manual verification."
        }
      ]
    }
    ```
    - Include `channelUrl` whenever a YouTube channel URL is provided so the sync script locates the channel's existing row(s) in `YouTube Channel Link` (otherwise it falls back to matching `Website`).
    - By default, **only `confirmed` contacts with `relevancy: "Decision Maker"` are uploaded to the Google Sheet**. Contacts with `relevancy: "Relevant"` (and `unconfirmed` profiles) are **not** synced to the sheet—display them only in the final output tables so the user can add them manually if desired.
-2. Always run sync before presenting results. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
+2. Apply the designation filter above and reload the run file before running sync. Sync the confirmed `Decision Maker` contacts to the Google Sheet configured in `google-sheet-url.txt`:
    ```powershell
    node orchestrator/google-sheets.mjs sync --input runs/<handle>/evaluated_profiles.json
    ```
@@ -156,7 +170,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
 ## Step 5: Present final output to the user
 
 Return:
-1. The exact **Confirmed ranked matches** markdown table (and **Unconfirmed profiles** table when applicable) required by `decision-makers-finder-skill`.
+1. The exact **Confirmed ranked matches** markdown table (and **Unconfirmed profiles** table when applicable) using the Finder table format and the filtered arrays only.
 2. A concise **Google Sheet sync summary**:
    - Spreadsheet title and tab name
    - Decision Maker rows added/updated, duplicates skipped, and `Relevant` contacts omitted from the sheet (shown on-screen only)
