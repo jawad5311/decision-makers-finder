@@ -593,6 +593,166 @@ export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
   return `${companyKey}||${identity}`;
 }
 
+function isShortlisted(email) {
+  return /^[^\s@]+@shortlisted-channel\.com$/i.test(String(email || '').trim());
+}
+
+function personKey(first, last, url) {
+  const profile = normalizeLinkedInForDedup(String(url || '').split(/[?#]/)[0]);
+  if (profile.startsWith('linkedin.com/in/')) return profile;
+  return [first, last].map(v => String(v || '').trim().toLowerCase()).join(' ').trim();
+}
+
+async function syncChannelGroup({
+  urlInfo, accessToken, target, existingValues: rows, targetChannelKey, payload,
+  includeUnconfirmed, includeRelevant, fetchImpl
+}) {
+  const names = (rows[0] || []).map(h => String(h).trim().toLowerCase());
+  const column = name => {
+    const i = names.indexOf(name);
+    if (i < 0 || names.lastIndexOf(name) !== i) throw new Error('Expected one column: ' + name);
+    return i;
+  };
+  const youtube = column('youtube channel link');
+  const matches = rows.flatMap((row, i) =>
+    i && normalizeChannelUrl(row[youtube]) === targetChannelKey ? [i] : []
+  );
+  const source = matches[0];
+  const all = extractContactsFromPayload(payload, { includeUnconfirmed });
+  const contacts = all.filter(c => includeRelevant || resolveRelevancy(c) === 'Decision Maker');
+  const summary = {
+    ok: true, spreadsheetId: urlInfo.spreadsheetId, spreadsheetTitle: target.spreadsheetTitle,
+    sheetTitle: target.sheetTitle, sheetUrl: urlInfo.url, channelRowMatched: !!matches.length,
+    matchedRowNumbers: matches.map(i => i + 1), insertedAtRow: null, updatedCount: 0, addedCount: 0,
+    skippedDuplicates: 0, skippedNonDecisionMakers: all.length - contacts.length, totalInputRows: all.length
+  };
+  if (!matches.length) return { ...summary, skippedReason: 'No source row for channel' };
+  if (!isShortlisted(rows[source][column('email')])) {
+    return { ...summary, skippedReason: 'First channel email is not @shortlisted-channel.com' };
+  }
+  if (!contacts.length) return { ...summary, skippedReason: 'No qualifying contacts' };
+
+  const markers = rows.flatMap((r, i) =>
+    i && String(r[0] || '').trim().toUpperCase() === 'ADD NEW CHANNELS BELOW' ? [i] : []
+  );
+  if (markers.length !== 1 || matches.includes(markers[0])) {
+    throw new Error('Expected one ADD NEW CHANNELS BELOW marker in column A.');
+  }
+  const [first, last, relevance, title, site, linkedin, ghl, job] = [
+    'first name', 'last name', 'relevancy', 'title / role', 'website', 'linkedin', 'ghl contact id', 'upwork job desc'
+  ].map(column);
+  const website = String(payload.website || '').trim() ||
+    matches.map(i => String(rows[i][site] || '').trim()).find(Boolean);
+  if (!website) throw new Error('Website missing for this channel. Ask the user for the website URL before syncing.');
+
+  const priority = value => Number(value) > 0 ? Number(value) : Infinity;
+  contacts.sort((a, b) => priority(a.rank) - priority(b.rank) || priority(a.tier) - priority(b.tier));
+  const seen = new Set();
+  const used = new Set();
+  const group = [];
+  for (const c of contacts) {
+    const { firstName, lastName } = resolveContactName(c);
+    const url = String(c.linkedinUrl || c.linkedInUrl || c.profileUrl || c.url || '').trim();
+    const key = personKey(firstName, lastName, url);
+    if (!key) throw new Error('Missing contact identity');
+    if (seen.has(key)) {
+      summary.skippedDuplicates++;
+      continue;
+    }
+    seen.add(key);
+    const existing = matches.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
+    if ((!group.length && existing !== undefined && existing !== source) || (group.length && existing === source)) {
+      throw new Error('Rank conflicts with existing channel contacts. No rows changed.');
+    }
+    const original = group.length ? existing : source;
+    if (original !== undefined) used.add(original);
+    const role = String(c.relevantTitle || c.title || c.role || '').trim();
+    group.push({ original, fields: [
+      [first, firstName], [last, lastName], [relevance, resolveRelevancy(c)],
+      [title, role === 'Title unavailable' ? '' : role], [site, website], [linkedin, url]
+    ] });
+  }
+  summary.updatedCount = used.size;
+  summary.addedCount = group.length - used.size;
+  for (const original of matches) {
+    if (!used.has(original)) group.push({ original });
+  }
+
+  const { sheetId } = target;
+  const requests = [];
+  const dimension = (startIndex, count = 1) => ({
+    sheetId, dimension: 'ROWS', startIndex, endIndex: startIndex + count
+  });
+  // Track original row identities as each move changes both the marker and later source indices.
+  const order = rows.map((_, i) => i);
+  let anchor = markers[0];
+  for (const { original } of group) {
+    if (original === undefined) continue;
+    const from = order.indexOf(original);
+    const destinationIndex = order.indexOf(anchor) + 1;
+    if (from !== destinationIndex) {
+      requests.push({ moveDimension: { source: dimension(from), destinationIndex } });
+      order.splice(from, 1);
+      order.splice(order.indexOf(anchor) + 1, 0, original);
+    }
+    anchor = original;
+  }
+  const start = order.indexOf(markers[0]) + 1;
+  summary.firstRowNumber = start + 1;
+  summary.lastRowNumber = start + group.length;
+  const grid = (i, count = 1) => ({ sheetId, startRowIndex: i, endRowIndex: i + count });
+  const write = (rowIndex, columnIndex, value) => requests.push({
+    updateCells: {
+      start: { sheetId, rowIndex, columnIndex },
+      rows: [{ values: [value ? { userEnteredValue: { stringValue: String(value) } } : {}] }],
+      fields: 'userEnteredValue'
+    }
+  });
+  for (const [offset, entry] of group.entries()) {
+    const index = start + offset;
+    if (entry.original === undefined) {
+      summary.insertedAtRow ??= index + 1;
+      requests.push({ insertDimension: { range: dimension(index), inheritFromBefore: true } });
+      // Unbounded columns include custom fields beyond the headers. Never clone the CRM identifier.
+      for (const bounds of [{ endColumnIndex: ghl }, { startColumnIndex: ghl + 1 }]) {
+        if (bounds.endColumnIndex === 0 || bounds.startColumnIndex === names.length) continue;
+        requests.push({ copyPaste: {
+          source: { ...grid(start), ...bounds }, destination: { ...grid(index), ...bounds },
+          pasteType: 'PASTE_NORMAL'
+        } });
+      }
+    }
+    for (const [col, value] of entry.fields || []) write(index, col, value);
+  }
+  requests.push(
+    { repeatCell: {
+      range: { ...grid(start, group.length), startColumnIndex: job, endColumnIndex: job + 1 },
+      cell: { userEnteredFormat: { wrapStrategy: 'CLIP' } }, fields: 'userEnteredFormat.wrapStrategy'
+    } },
+    { updateDimensionProperties: {
+      range: dimension(start, group.length), properties: { pixelSize: 23 }, fields: 'pixelSize'
+    } }
+  );
+  await sheetsApiRequest(accessToken,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}:batchUpdate`,
+    { method: 'POST', body: JSON.stringify({ requests }) }, fetchImpl);
+
+  // Re-read the marker and the moved block before reporting a successful sync.
+  const endColumn = columnIndexToLetter(names.length - 1);
+  const range = encodeURIComponent(`${escapeSheetName(target.sheetTitle)}!A${start}:${endColumn}${summary.lastRowNumber}`);
+  const { values = [] } = await sheetsApiRequest(accessToken,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${range}`,
+    { method: 'GET' }, fetchImpl);
+  const verified = values[0]?.[0] === rows[markers[0]][0] && group.every(({ original, fields }, i) => {
+    const row = values[i + 1];
+    return row && normalizeChannelUrl(row[youtube]) === targetChannelKey &&
+      (row[ghl] ?? '') === (rows[original]?.[ghl] ?? '') &&
+      (fields || []).every(([col, value]) => (row[col] ?? '') === value);
+  });
+  if (!verified) throw new Error('Sheets accepted the write but channel verification failed. Inspect the group before retrying.');
+  return { ...summary, verified };
+}
+
 export async function appendEvaluatedRows({
   payload,
   channelUrl = '',
@@ -612,18 +772,11 @@ export async function appendEvaluatedRows({
   const targetChannelKey = normalizeChannelUrl(
     channelUrl || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || ''
   );
-  let markerIndex = -1;
   if (targetChannelKey) {
-    const markers = existingValues.flatMap((row, index) =>
-      index && String(row[0] || '').trim().toUpperCase() === 'ADD NEW CHANNELS BELOW' ? [index] : []
-    );
-    if (markers.length !== 1) throw new Error('Expected one ADD NEW CHANNELS BELOW marker in column A.');
-    markerIndex = markers[0];
-    const names = (existingValues[0] || []).map(h => String(h).trim().toLowerCase());
-    for (const name of ['first name', 'last name', 'relevancy', 'title / role', 'youtube channel link', 'website', 'linkedin']) {
-      if (!names.includes(name)) throw new Error('Missing column: ' + name);
-    }
-    if (findChannelNameColumn(names, -1) < 0) throw new Error('Missing YouTube Channel Name column.');
+    return syncChannelGroup({
+      urlInfo, accessToken, target, existingValues, targetChannelKey, payload,
+      includeUnconfirmed, includeRelevant, fetchImpl
+    });
   }
 
   const needsHeader = existingValues.length === 0 || existingValues[0].every(cell => !String(cell || '').trim());
@@ -667,9 +820,7 @@ export async function appendEvaluatedRows({
   const matchedRowIndices = [];
   for (let i = 1; i < existingValues.length; i++) {
     const row = existingValues[i];
-    const matches = targetChannelKey
-      ? normalizeChannelUrl(row[youtubeCol]) === targetChannelKey
-      : targetDomainKey && normalizeDomainForDedup(row[websiteCol]) === targetDomainKey;
+    const matches = targetDomainKey && normalizeDomainForDedup(row[websiteCol]) === targetDomainKey;
     if (matches) matchedRowIndices.push(i);
   }
 
@@ -677,16 +828,7 @@ export async function appendEvaluatedRows({
   const channelBusinessName = String(
     mainRow?.[businessNameCol] || payload?.businessName || payload?.company || payload?.targetCompany || ''
   ).trim();
-  const suppliedWebsite = String(payload?.website || '').trim();
-  const channelWebsite = targetChannelKey
-    ? suppliedWebsite || matchedRowIndices.map(i => String(existingValues[i][websiteCol] || '').trim()).find(Boolean)
-    : String(mainRow?.[websiteCol] || payload?.website || payload?.domain || '').trim();
-  if (targetChannelKey && !channelWebsite) {
-    throw new Error('Website missing for this channel. Ask the user for the website URL before syncing.');
-  }
-  const copyColumns = targetChannelKey
-    ? ['lead source', 'upwork job desc', 'other links'].map(name => findCol(name, -1)).filter(i => i >= 0)
-    : [];
+  const channelWebsite = String(mainRow?.[websiteCol] || payload?.website || payload?.domain || '').trim();
   const channelYoutube = String(
     mainRow?.[youtubeCol] || channelUrl || payload?.channelUrl || payload?.youtubeChannelLink || payload?.youtube || ''
   ).trim();
@@ -708,7 +850,6 @@ export async function appendEvaluatedRows({
     }
   }
 
-  const nameKey = (first, last) => [first, last].map(v => String(v || '').trim().toLowerCase()).join(' ').trim();
   const updatedRowIndices = new Set();
   const queuedInsertKeys = new Set();
   const cellUpdates = [];
@@ -734,12 +875,6 @@ export async function appendEvaluatedRows({
     if (matchedRowIndices.length > 0 && linkedinKey && linkedinKey !== 'not found' && linkedinKey !== '—') {
       matchedRowIdx = matchedRowIndices.find(
         rIdx => normalizeLinkedInForDedup(existingValues[rIdx]?.[linkedinCol]) === linkedinKey
-      ) ?? -1;
-    }
-
-    if (targetChannelKey && (!linkedinKey || linkedinKey === 'not found' || linkedinKey === '—') && firstName) {
-      matchedRowIdx = matchedRowIndices.find(i =>
-        nameKey(existingValues[i][firstNameCol], existingValues[i][lastNameCol]) === nameKey(firstName, lastName)
       ) ?? -1;
     }
 
@@ -772,13 +907,6 @@ export async function appendEvaluatedRows({
       if (!String(existingRow[youtubeCol] || '').trim() && youtube) {
         pushCell(youtubeCol, youtube);
       }
-      if (targetChannelKey) {
-        if (suppliedWebsite || !String(existingRow[websiteCol] || '').trim()) pushCell(websiteCol, website);
-        for (const col of copyColumns) {
-          if (!existingRow[col] && mainRow?.[col]) pushCell(col, mainRow[col]);
-        }
-        continue;
-      }
       if (!String(existingRow[subscribersCol] || '').trim() && subscribers) {
         pushCell(subscribersCol, subscribers);
       }
@@ -809,12 +937,11 @@ export async function appendEvaluatedRows({
     if (titleCol >= 0) row[titleCol] = title;
     if (businessNameCol >= 0) row[businessNameCol] = businessName;
     if (youtubeCol >= 0) row[youtubeCol] = youtube;
-    for (const col of copyColumns) row[col] = mainRow?.[col] ?? '';
-    if (!targetChannelKey && subscribersCol >= 0) row[subscribersCol] = subscribers;
+    if (subscribersCol >= 0) row[subscribersCol] = subscribers;
     if (websiteCol >= 0) row[websiteCol] = website;
-    if (!targetChannelKey && countryCol >= 0) row[countryCol] = country;
+    if (countryCol >= 0) row[countryCol] = country;
     if (linkedinCol >= 0) row[linkedinCol] = linkedinUrl;
-    if (!targetChannelKey && leadTypeCol >= 0) row[leadTypeCol] = leadType;
+    if (leadTypeCol >= 0) row[leadTypeCol] = leadType;
 
     if (matchedRowIndices.length === 0 && !allowDuplicates) {
       const globalKey = dedupKeyForRow(row, activeHeaders);
@@ -848,10 +975,10 @@ export async function appendEvaluatedRows({
   // Insert and populate together so failed writes cannot leave empty rows.
   let insertedAtRow = null;
   if (rowsToInsert.length > 0) {
-    if (targetChannelKey || matchedRowIndices.length > 0) {
+    if (matchedRowIndices.length > 0) {
       const matchedSet = new Set(matchedRowIndices);
-      let endIdx = targetChannelKey ? markerIndex : matchedRowIndices[0];
-      while (!targetChannelKey && matchedSet.has(endIdx + 1)) {
+      let endIdx = matchedRowIndices[0];
+      while (matchedSet.has(endIdx + 1)) {
         endIdx += 1;
       }
       const insertStartIndex = endIdx + 1;
@@ -872,7 +999,7 @@ export async function appendEvaluatedRows({
                     startIndex: insertStartIndex,
                     endIndex: insertStartIndex + rowsToInsert.length
                   },
-                  inheritFromBefore: !targetChannelKey
+                  inheritFromBefore: true
                 }
               },
               {
@@ -1020,6 +1147,7 @@ export async function lookupChannelInSheet({ channelUrl = '', ...sheetOptions } 
   const notFoundResult = {
     ok: true,
     found: false,
+    eligibleSource: false,
     spreadsheetId: urlInfo.spreadsheetId,
     spreadsheetTitle: target.spreadsheetTitle,
     sheetTitle: target.sheetTitle,
@@ -1091,6 +1219,7 @@ export async function lookupChannelInSheet({ channelUrl = '', ...sheetOptions } 
   return {
     ok: true,
     found: true,
+    eligibleSource: isShortlisted(mainRow[findCol('email', -1)]),
     spreadsheetId: urlInfo.spreadsheetId,
     spreadsheetTitle: target.spreadsheetTitle,
     sheetTitle: target.sheetTitle,

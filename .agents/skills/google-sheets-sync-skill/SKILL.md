@@ -1,6 +1,6 @@
 ---
 name: google-sheets-sync-skill
-description: Authorize Google Sheets via OAuth 2.0, read the target spreadsheet URL from google-sheet-url.txt, and append deduplicated decision-maker rows to Google Sheets.
+description: Authorize Google Sheets via OAuth 2.0, read the target spreadsheet URL from google-sheet-url.txt, and move eligible channel groups with ranked decision makers to Google Sheets.
 ---
 
 # Google Sheets Sync Skill
@@ -35,7 +35,7 @@ node orchestrator/google-sheets.mjs auth
 ```powershell
 node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
 ```
-Finds the first matching row in `YouTube Channel Link` (normalizing `https://www.youtube.com/@Handle/`, `m.youtube.com`, `/videos`, `@Handle`) and returns `found`, `firstRowNumber`, `matchedRowNumbers`, `businessName`, `channelCategory`, `niche`, `website`, `domain`, `subscribers`, `country`, `leadType`, `upworkJobDesc`, and `existingContacts`.
+Finds the first matching row in `YouTube Channel Link` (normalizing `https://www.youtube.com/@Handle/`, `m.youtube.com`, `/videos`, `@Handle`) and returns `eligibleSource`, `found`, `firstRowNumber`, `matchedRowNumbers`, `businessName`, `channelCategory`, `niche`, `website`, `domain`, `subscribers`, `country`, `leadType`, `upworkJobDesc`, and `existingContacts`.
 
 ### 4. Sync evaluated contacts into the Google Sheet
 ```powershell
@@ -52,8 +52,9 @@ Optional flags:
 - `--allow-duplicates` — disable duplicate skipping when appending to an unmatched sheet.
 
 ### Channel sync
-For YouTube runs, match only the supplied channel in `YouTube Channel Link`. Use its first matching row as the source, leaving it in place. Copy only YouTube Channel Name (legacy Business Name), YouTube Channel Link, Lead Source, Upwork Job Desc and Other Links when available, plus Website and the contact's First Name, Last Name, Relevancy, Title / Role and LinkedIn. Use the full user-provided website first, otherwise the first available Website for that channel. Ask for the website if missing. For a new channel use the supplied link, known channel name and provided website.
-   - Insert one row per new confirmed Decision Maker immediately below the unique column A marker `ADD NEW CHANNELS BELOW` (find it by text each run). Update existing LinkedIn matches in place, preserving unrelated fields. Stop and report missing or ambiguous markers. Standalone website runs retain domain-based sync.
+For YouTube runs, use the first exact normalized YouTube Channel Link match. Check lookup's eligibleSource before research. If missing or false, skip the channel and report it. Never bypass the check with website-only sync. The first row's eMail must end in @shortlisted-channel.com (case-insensitive).
+   - Use the supplied website URL first, otherwise the first available Website for the channel. Ask if neither exists. Save the full URL in website. Submit confirmed Decision Makers with numeric rank and tier. Skip writes when none qualify.
+   - Run sync to move the entire channel group immediately below the unique column A marker ADD NEW CHANNELS BELOW. The highest-ranked person uses the original source row, including its GHL Contact ID. Update only First Name, Last Name, Relevancy, Title / Role, Website and LinkedIn. Additional new people receive a complete copy of the source row except GHL Contact ID, with their own contact fields. Existing matched rows retain their IDs and unrelated data. Preserve other related rows in the group. Keep Upwork Job Desc clipped at 23 pixels. Report skipped channels or conflicts explicitly. Standalone company runs retain domain-based sync.
 
 Pass the full user URL in payload.website and the normalized hostname in domain. Never infer a missing website from the channel name. Use lookup after sync to verify the contacts.
 

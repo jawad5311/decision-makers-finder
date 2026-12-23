@@ -31,9 +31,10 @@ Before running, the project workspace (`decision-makers-finder`) provides:
    ```powershell
    node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
    ```
+   - Check eligibleSource first. Skip missing or ineligible sources even with a supplied website.
    - Pair each channel with its own supplied website. Use the complete supplied URL in website and its normalized hostname in domain. Otherwise use lookup website and domain. Keep the channelUrl and channel name (businessName) for sync.
    - Also inspect the returned `upworkJobDesc`, `channelCategory`, and `niche` (when available) to help determine whether the channel is a podcast before running Step 1.
-   - If neither source provides a website, ask the user for it before researching or syncing this channel. A missing channel row is fine with a supplied website.
+   - If neither source provides a website, ask the user for it before researching or syncing this channel.
 3. **If the user supplied a company website URL directly:**
    Normalize it to a clean domain (for example, `https://www.harringtonstarr.com/about` -> `harringtonstarr.com`).
 
@@ -147,9 +148,10 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    ```powershell
    node orchestrator/google-sheets.mjs sync --input runs/<handle>/evaluated_profiles.json
    ```
-   - For YouTube runs, match only the supplied channel in `YouTube Channel Link`. Use its first matching row as the source, leaving it in place. Copy only YouTube Channel Name (legacy Business Name), YouTube Channel Link, Lead Source, Upwork Job Desc and Other Links when available, plus Website and the contact's First Name, Last Name, Relevancy, Title / Role and LinkedIn. Use the full user-provided website first, otherwise the first available Website for that channel. Ask for the website if missing. For a new channel use the supplied link, known channel name and provided website.
-   - Insert one row per new confirmed Decision Maker immediately below the unique column A marker `ADD NEW CHANNELS BELOW` (find it by text each run). Update existing LinkedIn matches in place, preserving unrelated fields. Stop and report missing or ambiguous markers. Standalone website runs retain domain-based sync.
-   - Verify added rows via lookup and report any failure explicitly. Never claim a successful write based on the on-screen table alone.
+   - For YouTube runs, use the first exact normalized YouTube Channel Link match. Check lookup's eligibleSource before research. If missing or false, skip the channel and report it. Never bypass the check with website-only sync. The first row's eMail must end in @shortlisted-channel.com (case-insensitive).
+   - Use the supplied website URL first, otherwise the first available Website for the channel. Ask if neither exists. Save the full URL in website. Submit confirmed Decision Makers with numeric rank and tier. Skip writes when none qualify.
+   - Run sync to move the entire channel group immediately below the unique column A marker ADD NEW CHANNELS BELOW. The highest-ranked person uses the original source row, including its GHL Contact ID. Update only First Name, Last Name, Relevancy, Title / Role, Website and LinkedIn. Additional new people receive a complete copy of the source row except GHL Contact ID, with their own contact fields. Existing matched rows retain their IDs and unrelated data. Preserve other related rows in the group. Keep Upwork Job Desc clipped at 23 pixels. Report skipped channels or conflicts explicitly. Standalone company runs retain domain-based sync.
+   - Verify the full group via lookup, including its first row and contact order, and report any failure explicitly. Never claim a successful write based on the on-screen table alone.
 
 ## Step 5: Present final output to the user
 

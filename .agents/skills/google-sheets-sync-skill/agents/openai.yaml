@@ -1,4 +1,4 @@
 interface:
   display_name: "Google Sheets Sync Skill"
   short_description: "OAuth authorization and deduplicated Google Sheets sync for decision makers"
-  default_prompt: "Sync evaluated decision makers via OAuth. For channels, insert new contacts below ADD NEW CHANNELS BELOW and verify results."
+  default_prompt: "Sync evaluated decision makers via OAuth. For channels, check the first shortlisted email and move the channel group below ADD NEW CHANNELS BELOW and verify results."

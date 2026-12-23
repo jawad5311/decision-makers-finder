@@ -410,7 +410,7 @@ for (const headerName of ['Business Name', 'YouTube Channel Name']) {
   } else {
     headers[8] = headerName;
   }
-test(`appendEvaluatedRows inserts at the marker and updates existing channel contacts (${headerName})`, async () => {
+test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones all fields except GHL ID (${headerName})`, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-channel-sync-test-'));
   const clientPath = path.join(tmpDir, 'client_secret.json');
   const tokenPath = path.join(tmpDir, 'token.json');
@@ -433,242 +433,119 @@ test(`appendEvaluatedRows inserts at the marker and updates existing channel con
     return r;
   };
 
-  let sheetValues = [
-    [...headers],
-    makeRow({
-      'First Name': 'HousingWire',
-      'eMail': 'hwplusmember@housingwire.com',
-      'Relevancy': 'Relevant',
-      'Business Name': 'HousingWire',
-      'YouTube Channel Link': 'youtube.com/@HousingWire',
-      'Subscribers': '8970',
-      'Website': 'https://www.housingwire.com/',
-      'Country': 'United States',
-      'LinkedIn': 'linkedin.com/company/housingwire',
-      'Lead Type': 'Out-Bound',
-      'Lead Source': 'Upwork',
-      'Upwork Job Desc': 'Video editing',
-      'Other Links': 'https://example.org/',
-      'Tags': 'business'
-    }),
-    makeRow({
-      'First Name': 'Clayton',
-      'Last Name': 'Collins',
-      'eMail': 'clayton@hwmedia.com',
-      'Relevancy': 'Decision Maker',
-      'Title / Role': 'CEO',
-      'Business Name': 'HousingWire',
-      'YouTube Channel Link': 'youtube.com/@HousingWire',
-      'Subscribers': '8970',
-      'Website': 'https://www.housingwire.com/',
-      'Country': 'United States',
-      'LinkedIn': 'linkedin.com/in/claytoncollins',
-      'Tags': 'individual'
-    }),
-    ['ADD NEW CHANNELS BELOW'],
-    makeRow({
-      'First Name': 'Lab Coat Agents',
-      'Business Name': 'Lab Coat Agents',
-      'YouTube Channel Link': 'youtube.com/@LabCoatAgents',
-      'Website': 'https://www.labcoatagents.com/'
-    })
-  ];
-
-  const colLetterToIdx = (letters) => {
-    let idx = 0;
-    for (const ch of letters) idx = idx * 26 + (ch.charCodeAt(0) - 64);
-    return idx - 1;
-  };
-
+  const marker = 'ADD NEW CHANNELS BELOW';
+  const channelUrl = 'youtube.com/@HousingWire';
+  const source = makeRow({
+    'First Name': 'HousingWire', 'Business Name': 'HousingWire',
+    'YouTube Channel Link': channelUrl, eMail: 'lead@Shortlisted-Channel.com',
+    Website: 'https://original.example/', 'Lead Source': 'Upwork', 'Upwork Job Desc': 'Long\ntext',
+    Country: 'United States', Subscribers: '8970', Tags: 'channel', Comments: 'keep',
+    'GHL Contact ID': 'original-id', 'Other Links': 'https://example.org/'
+  });
+  const extra = makeRow({
+    'YouTube Channel Link': channelUrl, 'First Name': 'Existing', 'GHL Contact ID': 'existing-id',
+    eMail: 'existing@example.org', LinkedIn: 'linkedin.com/in/existing'
+  });
+  const unrelated = makeRow({ 'First Name': 'Unrelated' });
+  let sheetValues = [headers, source.slice(), unrelated, [marker], ['Another row'], extra.slice()];
+  let writes = 0;
+  const response = data => ({ ok: true, text: async () => JSON.stringify(data) });
   const mockFetch = async (url, opts = {}) => {
-    const method = opts.method || 'GET';
     if (url.includes('?fields=properties.title')) {
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({
-          properties: { title: 'Clients Sheet' },
-          sheets: [{ properties: { sheetId: 0, title: 'Sheet1', index: 0 } }]
-        })
-      };
+      return response({ sheets: [{ properties: { sheetId: 0, title: 'Sheet1' } }] });
     }
-    if (method === 'GET' && url.includes('/values/')) {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ values: sheetValues }) };
+    if (opts.method === 'GET') {
+      const range = decodeURIComponent(url).match(/!A(\d+):[A-Z]+(\d+)$/);
+      return response({ values: range ? sheetValues.slice(Number(range[1]) - 1, Number(range[2])) : sheetValues });
     }
-    if (method === 'POST' && url.includes('/values:batchUpdate')) {
-      const body = JSON.parse(opts.body);
-      for (const item of body.data) {
-        const m = item.range.match(/!([A-Z]+)(\d+)$/);
-        assert.ok(m, `Expected single-cell range, got ${item.range}`);
-        const colIdx = colLetterToIdx(m[1]);
-        const rowIdx = Number(m[2]) - 1;
-        while (sheetValues[rowIdx].length <= colIdx) sheetValues[rowIdx].push('');
-        sheetValues[rowIdx][colIdx] = item.values[0][0];
-      }
-      return { ok: true, status: 200, text: async () => JSON.stringify({ totalUpdatedCells: body.data.length }) };
-    }
-    if (method === 'POST' && url.includes(':batchUpdate')) {
-      const body = JSON.parse(opts.body);
-      for (const req of body.requests) {
-        if (req.insertDimension) {
-          const { startIndex, endIndex } = req.insertDimension.range;
-          const count = endIndex - startIndex;
-          const blanks = Array.from({ length: count }, () => new Array(headers.length).fill(''));
-          sheetValues.splice(startIndex, 0, ...blanks);
-        } else if (req.updateCells) {
-          const { start, rows } = req.updateCells;
-          rows.forEach(({ values }, offset) => {
-            sheetValues[start.rowIndex + offset] = values.map(cell => cell.userEnteredValue?.stringValue ?? '');
-          });
+    assert.ok(url.endsWith(':batchUpdate'));
+    writes++;
+    const { requests } = JSON.parse(opts.body);
+    for (const req of requests) {
+      if (req.moveDimension) {
+        const { source: { startIndex: i }, destinationIndex: d } = req.moveDimension;
+        const [row] = sheetValues.splice(i, 1);
+        sheetValues.splice(d > i ? d - 1 : d, 0, row);
+      } else if (req.insertDimension) {
+        sheetValues.splice(req.insertDimension.range.startIndex, 0, makeRow());
+      } else if (req.copyPaste) {
+        const { source: s, destination: d } = req.copyPaste;
+        for (let col = s.startColumnIndex ?? 0; col < (s.endColumnIndex ?? headers.length); col++) {
+          assert.notEqual(headers[col], 'GHL Contact ID');
+          sheetValues[d.startRowIndex][col] = sheetValues[s.startRowIndex][col];
         }
+      } else if (req.updateCells) {
+        const { start, rows } = req.updateCells;
+        sheetValues[start.rowIndex][start.columnIndex] = rows[0].values[0].userEnteredValue?.stringValue ?? '';
+      } else if (req.repeatCell) {
+        assert.equal(req.repeatCell.cell.userEnteredFormat.wrapStrategy, 'CLIP');
+        assert.equal(req.repeatCell.range.startColumnIndex, headers.indexOf('Upwork Job Desc'));
+      } else {
+        assert.equal(req.updateDimensionProperties.properties.pixelSize, 23);
       }
-      return { ok: true, status: 200, text: async () => JSON.stringify({ replies: [{}] }) };
     }
-    return { ok: false, status: 404, text: async () => `unhandled ${method} ${url}` };
+    return response({});
   };
-
-  const sheetUrl = 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=0';
-
-  // Multi-row channel: Clayton Collins (Decision Maker) matches row 3 (index 2), Sarah Connor (Decision Maker) is new and inserted at row 5 above Lab Coat Agents, while Bob Junior (Relevant) is skipped by default.
+  const options = {
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/SHEET123/edit#gid=0',
+    clientSecretPath: clientPath, tokenPath, fetchImpl: mockFetch
+  };
+  const sync = data => appendEvaluatedRows({ ...options, payload: data });
+  const second = { person: 'Sarah Connor', rank: 2, relevantTitle: 'Marketing Director', linkedinUrl: 'linkedin.com/in/sarah' };
   const payload = {
-    channelUrl: 'https://www.youtube.com/@HousingWire/',
-    company: 'HousingWire',
-    domain: 'housingwire.com',
+    channelUrl: '@HousingWire', website: 'https://new.example/about',
     confirmed: [
-      {
-        person: 'Clayton Collins',
-        linkedinUrl: 'https://www.linkedin.com/in/claytoncollins/',
-        relevantTitle: 'Chief Executive Officer',
-        relevancy: 'Decision Maker'
-      },
-      {
-        person: 'Name unavailable',
-        linkedinUrl: 'https://www.linkedin.com/in/sarah-connor-9988a12/',
-        relevantTitle: 'Marketing Director',
-        relevancy: 'Decision Maker'
-      },
-      {
-        person: 'Bob Junior',
-        linkedinUrl: 'https://www.linkedin.com/in/bob-junior-112233/',
-        relevantTitle: 'Marketing Coordinator',
-        relevancy: 'Relevant'
-      }
+      second, { person: 'Chris Owner', rank: 1, relevantTitle: 'CEO', linkedinUrl: 'linkedin.com/in/chris' },
+      { person: 'Bob Junior', relevancy: 'Relevant' }, second,
+      { person: 'Third Person', rank: 3, relevantTitle: 'President', linkedinUrl: 'Not found' }
     ]
   };
-
-  const res1 = await appendEvaluatedRows({
-    payload,
-    sheetUrl,
-    clientSecretPath: clientPath,
-    tokenPath,
-    fetchImpl: mockFetch
-  });
-
-  assert.equal(res1.channelRowMatched, true);
-  assert.deepEqual(res1.matchedRowNumbers, [2, 3]);
-  assert.equal(res1.updatedCount, 1);
-  assert.equal(res1.addedCount, 1);
-  assert.equal(res1.skippedNonDecisionMakers, 1);
-  assert.equal(res1.insertedAtRow, 5);
-
-  // Row 3 (index 2) updated title/relevancy/LinkedIn while preserving email, subscribers, YouTube link, and tags!
-  assert.equal(sheetValues[2][headers.indexOf('Title / Role')], 'Chief Executive Officer');
-  assert.equal(sheetValues[2][headers.indexOf('Relevancy')], 'Decision Maker');
-  assert.equal(sheetValues[2][headers.indexOf('eMail')], 'clayton@hwmedia.com');
-  assert.equal(sheetValues[2][headers.indexOf('Subscribers')], '8970');
-  assert.equal(sheetValues[2][headers.indexOf('Tags')], 'individual');
-
-  assert.equal(sheetValues[3][0], 'ADD NEW CHANNELS BELOW');
-  const insertedRow = sheetValues[4];
-  for (const field of ['Lead Source', 'Upwork Job Desc', 'Other Links']) {
-    assert.equal(insertedRow[headers.indexOf(field)], sheetValues[1][headers.indexOf(field)]);
-  }
-  assert.equal(insertedRow[headers.indexOf('First Name')], 'Sarah');
-  assert.equal(insertedRow[headers.indexOf('Last Name')], 'Connor');
-  assert.equal(insertedRow[headers.indexOf('Relevancy')], 'Decision Maker');
-  assert.equal(insertedRow[headers.indexOf('Title / Role')], 'Marketing Director');
-  assert.equal(insertedRow[headers.indexOf(headerName)], 'HousingWire');
-  assert.equal(insertedRow[headers.indexOf('YouTube Channel Link')], 'youtube.com/@HousingWire');
-  assert.equal(insertedRow[headers.indexOf('Subscribers')], '');
-  assert.equal(insertedRow[headers.indexOf('Website')], 'https://www.housingwire.com/');
-  assert.equal(insertedRow[headers.indexOf('Country')], '');
-  assert.equal(insertedRow[headers.indexOf('LinkedIn')], 'https://www.linkedin.com/in/sarah-connor-9988a12/');
-  assert.equal(insertedRow[headers.indexOf('Lead Type')], '');
-  assert.equal(insertedRow[headers.indexOf('eMail')], '');
-  assert.equal(insertedRow[headers.indexOf('Channel Category')], '');
-  assert.equal(insertedRow[headers.indexOf('Niche')], '');
-  assert.equal(insertedRow[headers.indexOf('Lead Submitted By')], '');
-  assert.equal(insertedRow[headers.indexOf('Tags')], '');
-  assert.equal(insertedRow[headers.indexOf('Analysis Date')], '');
-  assert.equal(insertedRow[headers.indexOf('Comments')], '');
-
-  // Row 6 (index 5) is Lab Coat Agents shifted down intact.
-  assert.equal(sheetValues[5][headers.indexOf(headerName)], 'Lab Coat Agents');
-
-  // Second run with the same payload matches BOTH Clayton and Sarah by LinkedIn and inserts 0 duplicates!
-  const res2 = await appendEvaluatedRows({
-    payload,
-    sheetUrl,
-    clientSecretPath: clientPath,
-    tokenPath,
-    fetchImpl: mockFetch
-  });
-  assert.equal(res2.updatedCount, 2);
-  assert.equal(res2.addedCount, 0);
-  assert.equal(sheetValues.length, 6);
-
-  // A second channel inserts above the previous channel, even when its source is below the marker.
-  const res3 = await appendEvaluatedRows({
-    payload: {
-      channelUrl: 'https://youtube.com/@LabCoatAgents',
-      confirmed: [
-        {
-          person: 'Tristan Ahumada',
-          linkedinUrl: 'https://www.linkedin.com/in/tristanahumada/',
-          relevantTitle: 'CEO & Co-Founder'
-        }
-      ]
-    },
-    sheetUrl,
-    clientSecretPath: clientPath,
-    tokenPath,
-    fetchImpl: mockFetch
-  });
-  assert.equal(res3.channelRowMatched, true);
-  assert.deepEqual(res3.matchedRowNumbers, [6]);
-  assert.equal(res3.insertedAtRow, 5);
-  assert.equal(res3.addedCount, 1);
-  assert.equal(sheetValues[4][headers.indexOf('First Name')], 'Tristan');
-  assert.equal(sheetValues[4][headers.indexOf('Last Name')], 'Ahumada');
-  assert.equal(sheetValues[4][headers.indexOf(headerName)], 'Lab Coat Agents');
-  assert.equal(sheetValues[4][headers.indexOf('Website')], 'https://www.labcoatagents.com/');
-
-  const sync = data => appendEvaluatedRows({
-    payload: data, sheetUrl, clientSecretPath: clientPath, tokenPath, fetchImpl: mockFetch
-  });
-  const batch = {
-    ...payload, website: 'https://new.example/team/',
-    confirmed: ['One', 'Two', 'Three'].map(person => ({
-      person: 'Test ' + person, relevancy: 'Decision Maker', linkedinUrl: 'Not found'
-    }))
-  };
-  const before = structuredClone(sheetValues);
-  assert.equal((await sync(batch)).addedCount, 3);
-  assert.deepEqual(sheetValues.slice(7), before.slice(4));
-  assert.deepEqual(sheetValues.slice(0, 4), before.slice(0, 4));
-  for (const row of sheetValues.slice(4, 7)) {
-    assert.equal(row[headers.indexOf('Website')], batch.website);
-    assert.equal(row[headers.indexOf('Lead Source')], 'Upwork');
-  }
-  assert.equal((await sync(batch)).addedCount, 0);
-  const missing = { ...batch, channelUrl: '@newchannel', website: '' };
-  await assert.rejects(sync(missing), /Website missing/);
-  assert.equal((await sync({ ...missing, website: 'https://newchannel.example' })).addedCount, 3);
-  sheetValues.push(['ADD NEW CHANNELS BELOW']);
-  await assert.rejects(sync(batch), /Expected one/);
+  assert.equal((await lookupChannelInSheet({ ...options, channelUrl })).eligibleSource, true);
+  assert.ok((await sync({ ...payload, channelUrl: '@missing' })).skippedReason);
+  sheetValues[1][2] = 'lead@shortlisted-channel.com.invalid';
+  assert.equal((await lookupChannelInSheet({ ...options, channelUrl })).eligibleSource, false);
+  assert.ok((await sync(payload)).skippedReason);
+  sheetValues[1] = source.slice();
+  assert.ok((await sync({ ...payload, confirmed: [] })).skippedReason);
+  sheetValues[1][14] = '';
+  await assert.rejects(sync({ ...payload, website: '' }), /Website missing/);
+  sheetValues[1] = source.slice();
+  sheetValues.push([marker]);
+  await assert.rejects(sync(payload), /Expected one/);
   sheetValues.pop();
-  sheetValues[3] = [];
-  await assert.rejects(sync(batch), /Expected one/);
+  assert.equal(writes, 0);
+
+  const result = await sync(payload);
+  assert.equal(result.verified, true);
+  assert.equal(result.addedCount, 2);
+  assert.equal(result.updatedCount, 1);
+  assert.equal(result.firstRowNumber, 4);
+  assert.equal(result.skippedDuplicates, 1);
+  assert.equal(result.skippedNonDecisionMakers, 1);
+  assert.equal(writes, 1);
+  assert.deepEqual(sheetValues.map(r => r[0]), ['First Name', 'Unrelated', marker, 'Chris', 'Sarah', 'Third', 'Existing', 'Another row']);
+  assert.deepEqual(sheetValues[6], extra);
+  for (const [offset, name, last, role, url] of [
+    [0, 'Chris', 'Owner', 'CEO', 'linkedin.com/in/chris'],
+    [1, 'Sarah', 'Connor', 'Marketing Director', 'linkedin.com/in/sarah'],
+    [2, 'Third', 'Person', 'President', 'Not found']
+  ]) {
+    const expected = source.slice();
+    for (const [key, value] of Object.entries({
+      'First Name': name, 'Last Name': last, 'Title / Role': role, LinkedIn: url, Relevancy: 'Decision Maker',
+      Website: payload.website, 'GHL Contact ID': offset ? '' : 'original-id'
+    })) expected[headers.indexOf(key)] = value;
+    assert.deepEqual(sheetValues[3 + offset], expected);
+  }
+  const before = structuredClone(sheetValues);
+  assert.equal((await sync({ ...payload, website: '' })).addedCount, 0);
+  assert.deepEqual(sheetValues, before);
+  sheetValues = [headers, [marker], unrelated, source.slice()];
+  const single = await sync({ ...payload, website: '', confirmed: [second] });
+  assert.equal(single.addedCount, 0);
+  assert.equal(sheetValues[2][0], 'Sarah');
+  assert.equal(sheetValues[2][14], source[14]);
+  assert.deepEqual(sheetValues[3], unrelated);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
