@@ -453,7 +453,7 @@ export function resolveContactName(item) {
   return extractNameFromLinkedInUrl(linkedinUrl);
 }
 
-function normalizeDomainForDedup(raw) {
+export function normalizeDomainForDedup(raw) {
   return String(raw || '')
     .trim()
     .toLowerCase()
@@ -593,11 +593,11 @@ export function dedupKeyForRow(row, headers = DEFAULT_HEADERS) {
   return `${companyKey}||${identity}`;
 }
 
-function isShortlisted(email) {
+export function isShortlisted(email) {
   return /^[^\s@]+@shortlisted-channel\.com$/i.test(String(email || '').trim());
 }
 
-function personKey(first, last, url) {
+export function personKey(first, last, url) {
   const profile = normalizeLinkedInForDedup(String(url || '').split(/[?#]/)[0]);
   if (profile.startsWith('linkedin.com/in/')) return profile;
   return [first, last].map(v => String(v || '').trim().toLowerCase()).join(' ').trim();
@@ -650,6 +650,11 @@ async function syncChannelGroup({
   const seen = new Set();
   const used = new Set();
   const group = [];
+  // A review-only run must not replace an already confirmed source contact.
+  if (resolveRelevancy(contacts[0]) === 'Unconfirmed' && String(rows[source][relevance]).trim().toLowerCase() === 'decision maker') {
+    group.push({ original: source });
+    used.add(source);
+  }
   for (const c of contacts) {
     const { firstName, lastName } = resolveContactName(c);
     const url = String(c.linkedinUrl || c.linkedInUrl || c.profileUrl || c.url || '').trim();
@@ -660,7 +665,10 @@ async function syncChannelGroup({
       continue;
     }
     seen.add(key);
-    const existing = matches.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
+    let existing = matches.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
+    // If a new confirmed person takes the placeholder, relocate the previous unresolved person.
+    if (group.length && existing === source && resolveRelevancy(c) === 'Unconfirmed' &&
+        String(rows[source][relevance]).trim().toLowerCase() === 'unconfirmed') existing = undefined;
     if ((!group.length && existing !== undefined && existing !== source) || (group.length && existing === source)) {
       throw new Error('Rank conflicts with existing channel contacts. No rows changed.');
     }
@@ -672,7 +680,7 @@ async function syncChannelGroup({
       [title, role === 'Title unavailable' ? '' : role], [site, website], [linkedin, url]
     ] });
   }
-  summary.updatedCount = used.size;
+  summary.updatedCount = group.filter(entry => entry.fields && entry.original !== undefined).length;
   summary.addedCount = group.length - used.size;
   for (const original of matches) {
     if (!used.has(original)) group.push({ original });
@@ -878,6 +886,12 @@ export async function appendEvaluatedRows({
       ) ?? -1;
     }
 
+    if (matchedRowIdx === -1 && relevancy === 'Unconfirmed') {
+      const key = personKey(firstName, lastName, linkedinUrl);
+      matchedRowIdx = matchedRowIndices.find(i => personKey(existingValues[i][firstNameCol],
+        existingValues[i][lastNameCol], existingValues[i][linkedinCol]) === key) ?? -1;
+    }
+
     if (matchedRowIdx !== -1) {
       if (updatedRowIndices.has(matchedRowIdx)) {
         skippedDuplicates += 1;
@@ -1050,7 +1064,7 @@ export async function appendEvaluatedRows({
 
 export const syncChannelContacts = appendEvaluatedRows;
 
-async function readContactSheet({
+export async function readContactSheet({
   sheetUrl = '',
   sheetUrlFile = DEFAULT_SHEET_URL_FILE,
   sheetName = '',

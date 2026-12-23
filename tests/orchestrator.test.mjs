@@ -1,3 +1,4 @@
+import { ensureReviewTask, syncReview } from '../orchestrator/review.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -547,6 +548,44 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(sheetValues[2][14], source[14]);
   assert.deepEqual(sheetValues[3], unrelated);
 
+  const unconfirmed = [
+    { person: 'Pat Lee', linkedinUrl: 'Not found', relevancy: 'Relevant', relevantTitle: 'Producer', rank: 1 },
+    { person: 'Lee Doe', linkedinUrl: 'linkedin.com/in/lee', relevantTitle: 'Owner' },
+    { person: 'Sarah Connor', linkedinUrl: 'Not found' }
+  ];
+  const review = { ...payload, confirmed: [second, { person: 'Bob Junior', relevancy: 'Relevant' }], unconfirmed };
+  let requests = 0;
+  const reviewOptions = { sheetOptions: options, assign: async ({ contactId }) => {
+    assert.equal(contactId, 'original-id');
+    requests++;
+    return { status: 'created' };
+  } };
+  const reviewed = await syncReview(review, reviewOptions);
+  assert.equal(reviewed.task.status, 'created');
+  assert.equal(reviewed.unconfirmedCount, 2);
+  assert.deepEqual(sheetValues.slice(2, 5).map(r => [r[0], r[6], r[28]]), [
+    ['Sarah', 'Decision Maker', 'original-id'], ['Pat', 'Unconfirmed', ''], ['Lee', 'Unconfirmed', '']
+  ]);
+  assert.equal((await syncReview(review, reviewOptions)).sheet.addedCount, 0);
+  assert.equal((await syncReview({ ...review, unconfirmed: [] }, reviewOptions)).task.status, 'not needed');
+  assert.equal(requests, 2);
+  const writesBeforeRetry = writes;
+  const retry = await syncReview(review, { ...reviewOptions, taskOnly: true });
+  assert.equal(retry.task.status, 'created');
+  assert.equal(writes, writesBeforeRetry);
+  sheetValues[2][2] = 'real@example.org';
+  assert.equal((await syncReview(review, { ...reviewOptions, taskOnly: true })).task.status, 'unverified');
+  assert.equal(requests, 3);
+
+  sheetValues = [headers, source.slice(), [marker]];
+  const only = { ...review, confirmed: [], unconfirmed: unconfirmed.slice(0, 1) };
+  const failed = await syncReview(only, { ...reviewOptions, assign: async () => { throw new Error('GHL unavailable'); } });
+  assert.equal(failed.sheet.verified, true);
+  assert.equal(failed.task.status, 'unverified');
+  assert.equal(sheetValues[2][6], 'Unconfirmed');
+  assert.equal((await syncReview(review, reviewOptions)).sheet.verified, true);
+  assert.deepEqual(sheetValues.slice(2).map(row => row[0]), ['Sarah', 'Pat', 'Lee']);
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 }
@@ -670,3 +709,31 @@ test(`lookupChannelInSheet finds first channel row, returns website/domain and m
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 }
+
+test('Haseeb task is verified, due in one day and reused on retry', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-review-task-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const users = [{ id: 'h', name: 'M Haseeb', deleted: false }, { id: 'old', name: 'Haseeb', deleted: true }];
+  const tasks = [];
+  const api = async (path, data) => {
+    if (path === '/users/?locationId=loc') return { users };
+    if (path === '/contacts/source/tasks/t1') return { task: tasks[0] };
+    assert.equal(path, '/contacts/source/tasks');
+    if (!data) return { tasks };
+    tasks.push({ ...data, id: 't1', contactId: 'source' });
+    return { task: tasks[0] };
+  };
+  const run = () => ensureReviewTask({ contactId: 'source', target: 'youtube.com/@example', sheetUrl: 'https://example.org/sheet' },
+    { api, config: { locationId: 'loc' }, now: () => Date.parse('2026-12-31T08:00:00Z'), directory });
+  assert.equal((await run()).status, 'created');
+  assert.equal(tasks[0].dueDate, '2027-01-01T08:00:00.000Z');
+  assert.equal(tasks[0].assignedTo, 'h');
+  assert.equal(tasks[0].completed, false);
+  assert.match(tasks[0].body, /example.org\/sheet/);
+  assert.equal((await run()).status, 'reused');
+  tasks[0].assignedTo = 'wrong';
+  await assert.rejects(run(), /verify/);
+  users.push({ id: 'other', name: 'Haseeb' });
+  await assert.rejects(run(), /one active/);
+  assert.equal(tasks.length, 1);
+});

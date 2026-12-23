@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const dataDirectory = 'D:/Work/ChatGPT-Work/data';
 const defaultStateDirectory = join(homedir(), '.decision-makers-finder', 'crm-upload');
 
-async function loadConfig() {
+export async function loadConfig() {
   const [token, locationId] = await Promise.all([
     readFile(join(dataDirectory, 'api-token-ghl-for-contact-uploading.txt'), 'utf8'),
     readFile(join(dataDirectory, 'ghl-ytge-location-id.txt'), 'utf8')
@@ -30,7 +30,7 @@ function ghlHeaders(config, includeContentType) {
   };
 }
 
-async function withUploadState(directory, key, run) {
+export async function withUploadState(directory, key, run) {
   await mkdir(directory, { recursive: true });
   const prefix = join(directory, createHash('sha256').update(key).digest('hex'));
   const lock = prefix + '.lock';
@@ -79,14 +79,8 @@ export async function uploadDecisionMaker({ contact: details, channelName, handl
   });
 }
 
-async function saveOpportunityContact({ config, channelName, handle, fetchRequest, stateDirectory }, saveContact) {
-  const name = channelName?.trim();
-  const slug = handle?.trim().replace(/^@/, '');
-  if (!name || !slug || /[\s@/?#]/.test(slug)) throw new Error('Supply a channel name and handle.');
-  const { locationId } = config;
-  const title = name + ' - @' + slug;
-  const key = JSON.stringify(['decisionMakerCard', config.baseUrl, locationId, title]);
-  async function api(path, body) {
+export function createGhlApi(config, fetchRequest = fetch) {
+  return async function api(path, body) {
     const response = await fetchRequest(config.baseUrl + path, {
       method: body ? 'POST' : 'GET', headers: ghlHeaders(config, Boolean(body)),
       body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000)
@@ -97,7 +91,17 @@ async function saveOpportunityContact({ config, channelName, handle, fetchReques
       throw error;
     }
     return response.json();
-  }
+  };
+}
+
+async function saveOpportunityContact({ config, channelName, handle, fetchRequest, stateDirectory }, saveContact) {
+  const name = channelName?.trim();
+  const slug = handle?.trim().replace(/^@/, '');
+  if (!name || !slug || /[\s@/?#]/.test(slug)) throw new Error('Supply a channel name and handle.');
+  const { locationId } = config;
+  const title = name + ' - @' + slug;
+  const key = JSON.stringify(['decisionMakerCard', config.baseUrl, locationId, title]);
+  const api = createGhlApi(config, fetchRequest);
   function unique(rows, target) {
     const matches = rows.filter(row => row.name === target);
     if (matches.length !== 1 || !matches[0].id) throw new Error('Expected one ' + target);
