@@ -1,4 +1,4 @@
 interface:
   display_name: "Decision Makers Unconfirmed Orchestrator"
   short_description: "Sync unconfirmed profiles and assign Haseeb a review"
-  default_prompt: "Use $decision-makers-unconfirmed-orchestrator to research this channel, apply the three-decision-maker cutoff, and assign Haseeb a manual review due tomorrow."
+  default_prompt: "Use $decision-makers-unconfirmed-orchestrator to research this channel, apply the three-decision-maker cutoff, and assign Haseeb a manual review in YouTube Channel Outreach / Channels Outreach."

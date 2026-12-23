@@ -24,7 +24,7 @@ function ghlHeaders(config, includeContentType) {
   return {
     Authorization: 'Bearer ' + config.token,
     Version: 'v3',
-    'Location-Id': config.locationId,
+    ...(config.locationId ? { 'Location-Id': config.locationId } : {}),
     Accept: 'application/json',
     ...(includeContentType ? { 'Content-Type': 'application/json' } : {})
   };
@@ -77,6 +77,13 @@ export async function uploadDecisionMaker({ contact: details, channelName, handl
     const { contact } = await api('/contacts/upsert', { ...details, locationId: config.locationId });
     return contact;
   });
+}
+
+// Projects resolves the location from its token and rejects Location-Id headers.
+export async function projectApi({ baseUrl }) {
+  const token = (await readFile(join(dataDirectory, 'ghl-project-management-token.txt'), 'utf8')).trim();
+  if (!token) throw new Error('Missing HighLevel project management token.');
+  return createGhlApi({ baseUrl, token });
 }
 
 export function createGhlApi(config, fetchRequest = fetch) {

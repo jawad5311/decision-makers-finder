@@ -556,8 +556,7 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   ];
   const review = { ...payload, confirmed: [second, { person: 'Bob Junior', relevantTitle: 'Marketing Manager', relevancy: 'Relevant' }], unconfirmed };
   let requests = 0;
-  const reviewOptions = { sheetOptions: options, assign: async ({ contactId }) => {
-    assert.equal(contactId, 'original-id');
+  const reviewOptions = { sheetOptions: options, assign: async () => {
     requests++;
     return { status: 'created' };
   } };
@@ -729,47 +728,55 @@ test(`lookupChannelInSheet finds first channel row, returns website/domain and m
 });
 }
 
-test('Haseeb task is verified, due in one day and reused on retry', async t => {
+test('Haseeb review uses only the verified GHL project list and preserves deadlines', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-review-task-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const users = [{ id: 'h', name: 'M Haseeb', deleted: false }, { id: 'old', name: 'Haseeb', deleted: true }];
+  const users = [{ id: 'h', name: 'M Haseeb' }];
+  const config = { locationId: 'loc' };
+  const space = { ...config, id: '6b21386453fd6888698b3390', name: 'YouTube Channel Outreach' };
+  const list = { ...config, id: '6b21386553fd6888698b33e0', name: 'Channels Outreach', parentId: space.id };
+  const listPath = '/projects/lists/' + list.id;
   const tasks = [];
-  const api = async (path, data, method) => {
-    if (path === '/users/?locationId=loc') return { users };
-    if (path === '/contacts/source/tasks/t1') {
+  const api = async p => {
+    assert.equal(p, '/users/?locationId=loc');
+    return { users };
+  };
+  const projects = async (p, data, method) => {
+    if (p === '/projects/spaces/' + space.id) return space;
+    if (p === listPath) return list;
+    if (p === listPath + '/tasks?limit=100') return { tasks: [], nextCursor: 'next' };
+    if (p === listPath + '/tasks?limit=100&cursor=next') return { tasks };
+    if (p === '/projects/tasks/t1') {
       if (data) {
-        assert.equal(method, 'PUT');
-        Object.assign(tasks[0], data);
+        assert.equal(method, 'PATCH');
+        assert.deepEqual(Object.keys(data), ['body']);
+        Object.assign(tasks[0].properties, data);
       }
       return { task: tasks[0] };
     }
-    assert.equal(path, '/contacts/source/tasks');
-    if (!data) return { tasks };
-    tasks.push({ ...data, id: 't1', contactId: 'source' });
+    assert.equal(p, listPath + '/tasks');
+    const { assignees, ...properties } = data;
+    tasks.push({ ...config, id: 't1', assignees, properties: { ...properties, primaryListId: list.id, completed: false } });
     return { task: tasks[0] };
   };
   const run = (confirmedCount = 1, unconfirmedCount = 2) => ensureReviewTask({
-    contactId: 'source', target: 'youtube.com/@example', link: 'https://www.youtube.com/@Example',
-    confirmedCount, unconfirmedCount
-  },
-    { api, config: { locationId: 'loc' }, now: () => new Date(2026, 11, 31, 23, 55).getTime(), directory });
+    target: 'youtube.com/@example', link: 'https://www.youtube.com/@Example', confirmedCount, unconfirmedCount
+  }, { api, projects, config, now: () => Date.parse('2026-12-31T00:00:00Z'), directory });
   assert.equal((await run()).status, 'created');
-  assert.equal(tasks[0].dueDate, '2027-01-01');
-  assert.equal(tasks[0].assignedTo, 'h');
-  assert.equal(tasks[0].completed, false);
-  assert.equal(tasks[0].body, [
-    'Confirm the decision makers for the following YouTube channel.', '',
-    'https://www.youtube.com/@Example', '',
-    '1 confirmed profile', '2 unconfirmed profiles', '',
-    'After reviewing the channel, move it to the next stage manually.'
-  ].join('\n'));
+  const props = tasks[0].properties;
+  assert.equal(props.dueDate, '2027-01-01T06:00:00.000Z');
+  assert.deepEqual(tasks[0].assignees, ['h']);
+  assert.ok(props.body.includes('href="https://www.youtube.com/@Example"'));
+  assert.ok(props.body.includes('sync-with-crm-ytge-skill'));
   assert.equal((await run()).status, 'reused');
   assert.equal((await run(3, 0)).status, 'updated');
-  assert.match(tasks[0].body, /3 confirmed profiles\n0 unconfirmed profiles/);
-  assert.equal(tasks[0].dueDate, '2027-01-01');
-  tasks[0].assignedTo = 'wrong';
+  assert.match(props.body, /3 confirmed profiles.*0 unconfirmed profiles/);
+  assert.equal(props.dueDate, '2027-01-01T06:00:00.000Z');
+  tasks[0].assignees = ['wrong'];
   await assert.rejects(run(), /verify/);
   users.push({ id: 'other', name: 'Haseeb' });
   await assert.rejects(run(), /one active/);
+  list.parentId = 'wrong';
+  await assert.rejects(run(), /Channels Outreach/);
   assert.equal(tasks.length, 1);
 });

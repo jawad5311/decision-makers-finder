@@ -7,7 +7,7 @@ import {
   appendEvaluatedRows, isShortlisted, normalizeChannelUrl, normalizeDomainForDedup, personKey,
   readContactSheet, resolveContactName, resolveRelevancy
 } from './google-sheets.mjs';
-import { createGhlApi, loadConfig, withUploadState } from './upload-contact.mjs';
+import { createGhlApi, loadConfig, projectApi, withUploadState } from './upload-contact.mjs';
 
 function dueIn30Hours(now) {
   return new Date(now + 30 * 60 * 60 * 1000).toISOString();
@@ -27,47 +27,73 @@ function reviewBody(link, confirmedCount, unconfirmedCount, channel) {
   ].join('\n');
 }
 
-export async function ensureReviewTask({ contactId, target, link, confirmedCount, unconfirmedCount }, {
-  api, config, now = Date.now, directory = join(homedir(), '.decision-makers-finder', 'review-tasks')
+const spaceId = '6b21386453fd6888698b3390';
+const listId = '6b21386553fd6888698b33e0';
+
+function readable(html) {
+  return String(html || '').replace(/<[^>]*>/g, ' ').replaceAll('&amp;', '&').replace(/\s+/g, ' ').trim();
+}
+
+export async function ensureReviewTask({ target, link, confirmedCount, unconfirmedCount }, {
+  config, api, projects, now = Date.now, directory = join(homedir(), '.decision-makers-finder', 'review-tasks')
 } = {}) {
-  if (!/^[\w-]+$/.test(contactId || '')) throw new Error('Missing or invalid source GHL contact ID.');
   config ??= await loadConfig();
   api ??= createGhlApi(config);
-  const { users } = await api('/users/?locationId=' + encodeURIComponent(config.locationId));
+  projects ??= await projectApi(config);
+  const [space, list, { users }] = await Promise.all([
+    projects('/projects/spaces/' + spaceId), projects('/projects/lists/' + listId),
+    api('/users/?locationId=' + encodeURIComponent(config.locationId))
+  ]);
+  if (space.id !== spaceId || space.name !== 'YouTube Channel Outreach' ||
+      list.id !== listId || list.parentId !== spaceId || list.name !== 'Channels Outreach' ||
+      [space, list].some(item => item.locationId !== config.locationId)) {
+    throw new Error('Cannot verify GoHighLevel YouTube Channel Outreach / Channels Outreach.');
+  }
   const matches = users.filter(u => !u.deleted && /\bhaseeb\b/i.test(u.name));
   if (matches.length !== 1 || !matches[0].id) throw new Error('Expected one active Haseeb in the GHL location.');
   const [user] = matches;
-  const path = '/contacts/' + contactId + '/tasks';
+  const path = '/projects/lists/' + listId + '/tasks';
   const title = 'Confirm decision makers for ' + target;
-  const legacyTitle = 'Review unconfirmed profiles for ' + target;
-  const body = reviewBody(link, confirmedCount, unconfirmedCount, target.startsWith('youtube.com/'));
-  return withUploadState(directory, JSON.stringify([config.locationId, contactId, target]), async () => {
-    const { tasks } = await api(path);
-    const open = tasks.filter(t => [title, legacyTitle].includes(t.title) && t.completed === false);
-    if (open.length > 1) throw new Error('Multiple open review tasks found. Check GHL before retrying.');
+  const body = reviewBody(link, confirmedCount, unconfirmedCount, target.startsWith('youtube.com/'))
+    .split('\n').map(line => {
+      const safe = line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+      return line === link ? '<p><a href="' + safe + '">' + safe + '</a></p>' : '<p>' + safe + '</p>';
+    }).join('');
+  return withUploadState(directory, JSON.stringify([listId, target]), async () => {
+    const open = [];
+    const cursors = new Set();
+    let cursor;
+    do {
+      if (cursors.has(cursor)) throw new Error('Repeated project task cursor.');
+      cursors.add(cursor);
+      const page = await projects(path + '?limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      open.push(...page.tasks.filter(t => t.properties.title === title && !t.properties.completed));
+      cursor = page.nextCursor;
+    } while (cursor);
+    if (open.length > 1) throw new Error('Multiple open review tasks in Channels Outreach.');
     const [existing] = open;
-    if (existing && (existing.assignedTo !== user.id || !existing.id || !Date.parse(existing.dueDate))) {
-      throw new Error('Cannot verify the existing task owner or deadline. Inspect GHL before retrying.');
+    const owned = t => t?.locationId === config.locationId && t.properties.primaryListId === listId &&
+      t.assignees?.length === 1 && t.assignees[0] === user.id;
+    if (existing && (!owned(existing) || !existing.id || !Date.parse(existing.properties.dueDate))) {
+      throw new Error('Cannot verify existing review task destination, owner or deadline.');
     }
-    const dueDate = existing?.dueDate ?? dueIn30Hours(now());
-    const details = { title, body, dueDate, assignedTo: user.id, completed: false };
+    const dueDate = existing?.properties.dueDate ?? dueIn30Hours(now());
     let id = existing?.id;
     let status = 'reused';
     if (!existing) {
-      id = (await api(path, details)).task?.id;
+      id = (await projects(path, { title, body, dueDate, assignees: [user.id] })).task?.id;
       status = 'created';
-    } else if (existing.title !== title || existing.body !== body) {
-      await api(path + '/' + encodeURIComponent(id), details, 'PUT');
+    } else if (readable(existing.properties.body) !== readable(body)) {
+      await projects('/projects/tasks/' + encodeURIComponent(id), { body }, 'PATCH');
       status = 'updated';
     }
-    if (!id) throw new Error('Missing GHL task ID. Check the task list before retrying.');
-    const { task } = await api(path + '/' + encodeURIComponent(id));
-    if (task?.id !== id || task.title !== title || task.body !== body || task.assignedTo !== user.id ||
-        task.completed !== false || (task.contactId && task.contactId !== contactId) ||
-        !Number.isFinite(Date.parse(task.dueDate)) || task.dueDate.slice(0, 10) !== dueDate.slice(0, 10)) {
-      throw new Error('Could not verify the review task, assignee or due date. Inspect GHL before retrying.');
+    if (!id) throw new Error('Missing project task ID. Inspect Channels Outreach before retrying.');
+    const { task } = await projects('/projects/tasks/' + encodeURIComponent(id));
+    if (task?.id !== id || !owned(task) || task.properties.title !== title || task.properties.completed ||
+        readable(task.properties.body) !== readable(body) || Date.parse(task.properties.dueDate) !== Date.parse(dueDate)) {
+      throw new Error('Could not verify the Channels Outreach review task.');
     }
-    return { status, id, assignedTo: user.name, dueDate: task.dueDate };
+    return { status, id, assignedTo: user.name, dueDate, space: space.name, list: list.name };
   });
 }
 
@@ -154,14 +180,11 @@ export async function syncReview(payload, {
     if (channel && (!rows[0]?.eligible || rows[0].id !== sourceId)) {
       throw new Error('Channel source is no longer eligible or has changed.');
     }
-    const ids = new Set(rows.map(r => r.id).filter(Boolean));
-    const contactId = channel ? rows[0]?.id : ids.size === 1 ? [...ids][0] : '';
-    if (!contactId) throw new Error('No unambiguous source GHL contact ID. No CRM contact was created.');
     // Preserve case-sensitive YouTube channel IDs when converting handles and bare links.
     const link = channel
       ? 'https://www.youtube.com/' + rawChannel.replace(/^(?:https?:\/\/)?(?:(?:www|m)\.)?youtube\.com\//i, '').split(/[?#]/)[0]
       : 'https://' + target;
-    result.task = await assign({ contactId, target, link, confirmedCount: confirmed.length, unconfirmedCount: pending.length });
+    result.task = await assign({ target, link, confirmedCount: confirmed.length, unconfirmedCount: pending.length });
   } catch (error) {
     result.task = { status: 'unverified', error: error.message };
   }
