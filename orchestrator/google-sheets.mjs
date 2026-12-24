@@ -603,6 +603,33 @@ export function personKey(first, last, url) {
   return [first, last].map(v => String(v || '').trim().toLowerCase()).join(' ').trim();
 }
 
+function channelMarker(rows, matches) {
+  const markers = rows.flatMap((r, i) =>
+    i && String(r[0] || '').trim().toUpperCase() === 'ADD NEW CHANNELS BELOW' ? [i] : []
+  );
+  if (markers.length !== 1 || matches.includes(markers[0])) {
+    throw new Error('Expected one ADD NEW CHANNELS BELOW marker in column A.');
+  }
+  return markers[0];
+}
+
+function moveRows(rows, sheetId, anchor, originals, requests) {
+  // Track original row identities as each move changes both the marker and later source indices.
+  const order = rows.map((_, i) => i);
+
+  for (const original of originals) {
+    const from = order.indexOf(original);
+    const destinationIndex = order.indexOf(anchor) + 1;
+    if (from !== destinationIndex) {
+      requests.push({ moveDimension: { source: { sheetId, dimension: 'ROWS', startIndex: from, endIndex: from + 1 }, destinationIndex } });
+      order.splice(from, 1);
+      order.splice(order.indexOf(anchor) + 1, 0, original);
+    }
+    anchor = original;
+  }
+  return order;
+}
+
 async function syncChannelGroup({
   urlInfo, accessToken, target, existingValues: rows, targetChannelKey, payload,
   includeUnconfirmed, includeRelevant, fetchImpl
@@ -617,7 +644,8 @@ async function syncChannelGroup({
   const matches = rows.flatMap((row, i) =>
     i && normalizeChannelUrl(row[youtube]) === targetChannelKey ? [i] : []
   );
-  const source = matches[0];
+  const email = column('email');
+  const source = matches.find(i => isShortlisted(rows[i][email]));
   const all = extractContactsFromPayload(payload, { includeUnconfirmed });
   const contacts = all.filter(c => includeRelevant || resolveRelevancy(c) === 'Decision Maker');
   const summary = {
@@ -627,17 +655,12 @@ async function syncChannelGroup({
     skippedDuplicates: 0, skippedNonDecisionMakers: all.length - contacts.length, totalInputRows: all.length
   };
   if (!matches.length) return { ...summary, skippedReason: 'No source row for channel' };
-  if (!isShortlisted(rows[source][column('email')])) {
-    return { ...summary, skippedReason: 'First channel email is not @shortlisted-channel.com' };
+  if (source === undefined) {
+    return { ...summary, skippedReason: 'No channel email is @shortlisted-channel.com' };
   }
   if (!contacts.length) return { ...summary, skippedReason: 'No qualifying contacts' };
 
-  const markers = rows.flatMap((r, i) =>
-    i && String(r[0] || '').trim().toUpperCase() === 'ADD NEW CHANNELS BELOW' ? [i] : []
-  );
-  if (markers.length !== 1 || matches.includes(markers[0])) {
-    throw new Error('Expected one ADD NEW CHANNELS BELOW marker in column A.');
-  }
+  const marker = channelMarker(rows, matches);
   const [first, last, relevance, title, site, linkedin, ghl, job] = [
     'first name', 'last name', 'relevancy', 'title / role', 'website', 'linkedin', 'ghl contact id', 'upwork job desc'
   ].map(column);
@@ -648,13 +671,12 @@ async function syncChannelGroup({
   const priority = value => Number(value) > 0 ? Number(value) : Infinity;
   contacts.sort((a, b) => priority(a.rank) - priority(b.rank) || priority(a.tier) - priority(b.tier));
   const seen = new Set();
-  const used = new Set();
-  const group = [];
-  // A review-only run must not replace an already confirmed source contact.
-  if (resolveRelevancy(contacts[0]) === 'Unconfirmed' && String(rows[source][relevance]).trim().toLowerCase() === 'decision maker') {
-    group.push({ original: source });
-    used.add(source);
-  }
+  const ordered = [...matches.filter(i => i > marker), ...matches.filter(i => i < marker)];
+  const channelName = rows[source][findChannelNameColumn(names, -1)];
+  const placeholder = ![last, relevance, linkedin, title].some(col => String(rows[source][col] || '').trim()) &&
+    (!rows[source][first] || String(rows[source][first]).trim().toLowerCase() === String(channelName || '').trim().toLowerCase());
+  const entries = new Map(ordered.map(original => [original, { original }]));
+  const additions = [];
   for (const c of contacts) {
     const { firstName, lastName } = resolveContactName(c);
     const url = String(c.linkedinUrl || c.linkedInUrl || c.profileUrl || c.url || '').trim();
@@ -665,47 +687,30 @@ async function syncChannelGroup({
       continue;
     }
     seen.add(key);
-    let existing = matches.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
-    // If a new confirmed person takes the placeholder, relocate the previous unresolved person.
-    if (group.length && existing === source && resolveRelevancy(c) === 'Unconfirmed' &&
-        String(rows[source][relevance]).trim().toLowerCase() === 'unconfirmed') existing = undefined;
-    if ((!group.length && existing !== undefined && existing !== source) || (group.length && existing === source)) {
-      throw new Error('Rank conflicts with existing channel contacts. No rows changed.');
-    }
-    const original = group.length ? existing : source;
-    if (original !== undefined) used.add(original);
+    const existing = ordered.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
+    const entry = entries.get(existing) || {};
+    if (existing === undefined) additions.push(entry);
     const role = String(c.relevantTitle || c.title || c.role || '').trim();
-    group.push({ original, fields: [
+    entry.fields = [
       [first, firstName], [last, lastName], [relevance, resolveRelevancy(c)],
       [title, role === 'Title unavailable' ? '' : role], [site, website], [linkedin, url]
-    ] });
+    ];
   }
+  if (placeholder && additions.length && !entries.get(source).fields) {
+    entries.delete(source);
+    additions[0].original = source;
+  }
+  const group = [...entries.values(), ...additions];
   summary.updatedCount = group.filter(entry => entry.fields && entry.original !== undefined).length;
-  summary.addedCount = group.length - used.size;
-  for (const original of matches) {
-    if (!used.has(original)) group.push({ original });
-  }
+  summary.addedCount = group.length - matches.length;
 
   const { sheetId } = target;
   const requests = [];
   const dimension = (startIndex, count = 1) => ({
     sheetId, dimension: 'ROWS', startIndex, endIndex: startIndex + count
   });
-  // Track original row identities as each move changes both the marker and later source indices.
-  const order = rows.map((_, i) => i);
-  let anchor = markers[0];
-  for (const { original } of group) {
-    if (original === undefined) continue;
-    const from = order.indexOf(original);
-    const destinationIndex = order.indexOf(anchor) + 1;
-    if (from !== destinationIndex) {
-      requests.push({ moveDimension: { source: dimension(from), destinationIndex } });
-      order.splice(from, 1);
-      order.splice(order.indexOf(anchor) + 1, 0, original);
-    }
-    anchor = original;
-  }
-  const start = order.indexOf(markers[0]) + 1;
+  const order = moveRows(rows, sheetId, marker, group.map(e => e.original).filter(i => i !== undefined), requests);
+  const start = order.indexOf(marker) + 1;
   summary.firstRowNumber = start + 1;
   summary.lastRowNumber = start + group.length;
   const grid = (i, count = 1) => ({ sheetId, startRowIndex: i, endRowIndex: i + count });
@@ -725,7 +730,7 @@ async function syncChannelGroup({
       for (const bounds of [{ endColumnIndex: ghl }, { startColumnIndex: ghl + 1 }]) {
         if (bounds.endColumnIndex === 0 || bounds.startColumnIndex === names.length) continue;
         requests.push({ copyPaste: {
-          source: { ...grid(start), ...bounds }, destination: { ...grid(index), ...bounds },
+          source: { ...grid(order.indexOf(source)), ...bounds }, destination: { ...grid(index), ...bounds },
           pasteType: 'PASTE_NORMAL'
         } });
       }
@@ -751,7 +756,7 @@ async function syncChannelGroup({
   const { values = [] } = await sheetsApiRequest(accessToken,
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${range}`,
     { method: 'GET' }, fetchImpl);
-  const verified = values[0]?.[0] === rows[markers[0]][0] && group.every(({ original, fields }, i) => {
+  const verified = values[0]?.[0] === rows[marker][0] && group.every(({ original, fields }, i) => {
     const row = values[i + 1];
     return row && normalizeChannelUrl(row[youtube]) === targetChannelKey &&
       (row[ghl] ?? '') === (rows[original]?.[ghl] ?? '') &&
@@ -1097,7 +1102,7 @@ export async function uploadChannelContactsToCrm({
   if (!/^youtube\.com\/@[^\s@/?#]+$/.test(channelKey)) {
     throw new Error('Supply --channel-url with a YouTube @handle or handle URL.');
   }
-  const { urlInfo, accessToken, escapedTab, existingValues } = await readContactSheet({ ...sheetOptions, fetchImpl });
+  const { urlInfo, accessToken, escapedTab, existingValues, target } = await readContactSheet({ ...sheetOptions, fetchImpl });
   const [headers = [], ...rows] = existingValues;
   const column = name => headers.findIndex(header => String(header).trim().toLowerCase() === name);
   const youtubeCol = column('youtube channel link');
@@ -1115,6 +1120,25 @@ export async function uploadChannelContactsToCrm({
   const channelName = matches.map(({ row }) => String(row[channelCol] ?? '').trim()).find(Boolean);
   if (!channelName) throw new Error('The matching channel rows have no channel name.');
   const handle = String(matches[0].row[youtubeCol]).trim().match(/(?:^|\/)@([^\s@/?#]+)/)[1];
+
+  const indices = matches.map(m => m.rowNumber - 1);
+  const marker = channelMarker(existingValues, indices);
+  const below = indices.filter(i => i > marker);
+  const requests = [];
+  const order = moveRows(existingValues, target.sheetId, below[0] ?? marker,
+    [...below.slice(1), ...indices.filter(i => i < marker)], requests);
+  if (requests.length) {
+    const expected = order.map(i => existingValues[i]);
+    await sheetsApiRequest(accessToken,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}:batchUpdate`,
+      { method: 'POST', body: JSON.stringify({ requests }) }, fetchImpl);
+    const fresh = await readContactSheet({ ...sheetOptions, fetchImpl });
+    if (JSON.stringify(fresh.existingValues) !== JSON.stringify(expected)) {
+      throw new Error('Check grouped rows before CRM upload. Sheet values changed.');
+    }
+    for (const match of matches) match.rowNumber = order.indexOf(match.rowNumber - 1) + 1;
+    matches.sort((a, b) => a.rowNumber - b.rowNumber);
+  }
 
   const firstNameCol = column('first name');
   const lastNameCol = column('last name');
@@ -1233,7 +1257,7 @@ export async function lookupChannelInSheet({ channelUrl = '', ...sheetOptions } 
   return {
     ok: true,
     found: true,
-    eligibleSource: isShortlisted(mainRow[findCol('email', -1)]),
+    eligibleSource: matchedRowIndices.some(i => isShortlisted(existingValues[i][findCol('email', -1)])),
     spreadsheetId: urlInfo.spreadsheetId,
     spreadsheetTitle: target.spreadsheetTitle,
     sheetTitle: target.sheetTitle,

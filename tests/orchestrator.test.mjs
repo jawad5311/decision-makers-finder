@@ -524,8 +524,8 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(result.skippedDuplicates, 1);
   assert.equal(result.skippedNonDecisionMakers, 1);
   assert.equal(writes, 1);
-  assert.deepEqual(sheetValues.map(r => r[0]), ['First Name', 'Unrelated', marker, 'Chris', 'Sarah', 'Third', 'Existing', 'Another row']);
-  assert.deepEqual(sheetValues[6], extra);
+  assert.deepEqual(sheetValues.map(r => r[0]), ['First Name', 'Unrelated', marker, 'Existing', 'Chris', 'Sarah', 'Third', 'Another row']);
+  assert.deepEqual(sheetValues[3], extra);
   for (const [offset, name, last, role, url] of [
     [0, 'Chris', 'Owner', 'CEO', 'linkedin.com/in/chris'],
     [1, 'Sarah', 'Connor', 'Marketing Director', 'linkedin.com/in/sarah'],
@@ -536,11 +536,23 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
       'First Name': name, 'Last Name': last, 'Title / Role': role, LinkedIn: url, Relevancy: 'Decision Maker',
       Website: payload.website, 'GHL Contact ID': offset ? '' : 'original-id'
     })) expected[headers.indexOf(key)] = value;
-    assert.deepEqual(sheetValues[3 + offset], expected);
+    assert.deepEqual(sheetValues[4 + offset], expected);
   }
   const before = structuredClone(sheetValues);
   assert.equal((await sync({ ...payload, website: '' })).addedCount, 0);
   assert.deepEqual(sheetValues, before);
+  const personRow = name => makeRow({
+    'First Name': name, 'YouTube Channel Link': channelUrl, 'GHL Contact ID': name,
+    eMail: name === 'John' ? 'lead@shortlisted-channel.com' : ''
+  });
+  sheetValues = [headers, personRow('John'), unrelated, personRow('Sarah'), [marker], ['Other'], personRow('Alex')];
+  const discovery = { ...payload, confirmed: ['Jessica', 'William'].map(person => ({ person, relevantTitle: 'CEO' })) };
+  assert.equal((await sync(discovery)).addedCount, 2);
+  assert.deepEqual(sheetValues.slice(3, 8).map(r => [r[0], r[28]]), [
+    ['Alex', 'Alex'], ['John', 'John'], ['Sarah', 'Sarah'], ['Jessica', ''], ['William', '']
+  ]);
+  assert.equal((await sync(discovery)).addedCount, 0);
+  assert.equal((await lookupChannelInSheet({ ...options, channelUrl })).eligibleSource, true);
   sheetValues = [headers, [marker], unrelated, source.slice()];
   const single = await sync({ ...payload, website: '', confirmed: [second] });
   assert.equal(single.addedCount, 0);
@@ -574,7 +586,7 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   const retry = await syncReview(review, { ...reviewOptions, taskOnly: true });
   assert.equal(retry.task.status, 'created');
   assert.equal(writes, writesBeforeRetry);
-  sheetValues[2][2] = 'real@example.org';
+  for (const row of sheetValues.slice(2)) row[2] = 'real@example.org';
   assert.equal((await syncReview(review, { ...reviewOptions, taskOnly: true })).task.status, 'unverified');
   assert.equal(requests, 4);
 
@@ -585,7 +597,7 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(failed.task.status, 'unverified');
   assert.equal(sheetValues[2][6], 'Unconfirmed');
   assert.equal((await syncReview(review, reviewOptions)).sheet.verified, true);
-  assert.deepEqual(sheetValues.slice(2).map(row => row[0]), ['Sarah', 'Pat', 'Lee']);
+  assert.deepEqual(sheetValues.slice(2).map(row => row[0]), ['Pat', 'Sarah', 'Lee']);
 
   const two = [...review.confirmed, second, { person: 'Jay Smith', relevantTitle: 'Owner' }];
   for (const n of [2, 3, 4]) {

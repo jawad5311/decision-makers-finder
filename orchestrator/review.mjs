@@ -143,7 +143,7 @@ export async function syncReview(payload, {
   let sourceId;
   if (payload.unconfirmed.length || confirmed.length) {
     const previous = inspect(await read(sheetOptions), channel, target);
-    sourceId = previous[0]?.id;
+    sourceId = previous.find(row => row.eligible)?.id;
     for (const row of previous) {
       if (row.relevance.trim().toLowerCase() === 'decision maker') {
         seen.add(row.key);
@@ -177,7 +177,7 @@ export async function syncReview(payload, {
     if (!pending.every(c => saved(c, 'Unconfirmed'))) {
       throw new Error('Unconfirmed profiles could not be verified in the sheet.');
     }
-    if (channel && (!rows[0]?.eligible || rows[0].id !== sourceId)) {
+    if (channel && !rows.some(row => row.eligible && row.id === sourceId)) {
       throw new Error('Channel source is no longer eligible or has changed.');
     }
     // Preserve case-sensitive YouTube channel IDs when converting handles and bare links.

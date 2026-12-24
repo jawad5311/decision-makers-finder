@@ -70,6 +70,7 @@ test('uploads pending decision makers for one channel and records IDs for retrie
 
   const rows = [
     ['YouTube Channel Name', 'YouTube Channel Link', 'Relevancy', 'eMail', 'Phone', 'GHL Contact ID', 'First Name'],
+    ['ADD NEW CHANNELS BELOW'],
     ['Studio', 'youtube.com/@Studio'],
     ['', '@Studio', 'Decision Maker', 'sam@example.com', '', '', 'Sam'],
     ['', '@Studio', 'Decision Maker', 'invalid', '+15555550123', '', 'Kim'],
@@ -82,6 +83,14 @@ test('uploads pending decision makers for one channel and records IDs for retrie
     const { pathname, searchParams } = new URL(url);
     if (searchParams.has('fields')) return Response.json({ sheets: [{ properties: { sheetId: 0, title: 'Leads' } }] });
     if (request.method === 'GET') return Response.json({ values: rows });
+    if (pathname.endsWith(':batchUpdate')) {
+      for (const { moveDimension: move } of JSON.parse(request.body).requests) {
+        const i = move.source.startIndex;
+        const d = move.destinationIndex;
+        rows.splice(d > i ? d - 1 : d, 0, rows.splice(i, 1)[0]);
+      }
+      return Response.json({});
+    }
     const [, row] = decodeURIComponent(pathname).match(/\/values\/'Leads'!F(\d+)$/);
     assert.equal(searchParams.get('valueInputOption'), 'RAW');
     rows[Number(row) - 1][5] = JSON.parse(request.body).values[0][0];
@@ -100,10 +109,10 @@ test('uploads pending decision makers for one channel and records IDs for retrie
     { channelName: 'Studio', handle: 'Studio', contact: { firstName: 'Kim', lastName: '', phone: '+15555550123' } }
   ]);
   assert.deepEqual(result.uploaded, [
-    { rowNumber: 3, contactId: 'contact-1', opportunityId: 'card', created: true },
-    { rowNumber: 4, contactId: 'contact-2', opportunityId: 'card', created: false }
+    { rowNumber: 4, contactId: 'contact-1', opportunityId: 'card', created: true },
+    { rowNumber: 5, contactId: 'contact-2', opportunityId: 'card', created: false }
   ]);
-  assert.deepEqual(result.missingContactDetails, [5]);
+  assert.deepEqual(result.missingContactDetails, [6]);
   assert.equal(result.alreadyUploaded, 1);
   const retry = await uploadChannelContactsToCrm(options);
   assert.equal(retry.alreadyUploaded, 3);
