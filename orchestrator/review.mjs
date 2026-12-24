@@ -177,8 +177,8 @@ export async function syncReview(payload, {
     if (!pending.every(c => saved(c, 'Unconfirmed'))) {
       throw new Error('Unconfirmed profiles could not be verified in the sheet.');
     }
-    if (channel && !rows.some(row => row.eligible && row.id === sourceId)) {
-      throw new Error('Channel source is no longer eligible or has changed.');
+    if (channel && sourceId && !rows.some(row => row.id === sourceId)) {
+      throw new Error('Channel source ID has changed.');
     }
     // Preserve case-sensitive YouTube channel IDs when converting handles and bare links.
     const link = channel

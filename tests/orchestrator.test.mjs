@@ -411,7 +411,7 @@ for (const headerName of ['Business Name', 'YouTube Channel Name']) {
   } else {
     headers[8] = headerName;
   }
-test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones all fields except GHL ID (${headerName})`, async () => {
+test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and preserves contact identities (${headerName})`, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmf-channel-sync-test-'));
   const clientPath = path.join(tmpDir, 'client_secret.json');
   const tokenPath = path.join(tmpDir, 'token.json');
@@ -467,6 +467,8 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
         const { source: { startIndex: i }, destinationIndex: d } = req.moveDimension;
         const [row] = sheetValues.splice(i, 1);
         sheetValues.splice(d > i ? d - 1 : d, 0, row);
+      } else if (req.deleteDimension) {
+        sheetValues.splice(req.deleteDimension.range.startIndex, 1);
       } else if (req.insertDimension) {
         sheetValues.splice(req.insertDimension.range.startIndex, 0, makeRow());
       } else if (req.copyPaste) {
@@ -505,7 +507,12 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.ok((await sync({ ...payload, channelUrl: '@missing' })).skippedReason);
   sheetValues[1][2] = 'lead@shortlisted-channel.com.invalid';
   assert.equal((await lookupChannelInSheet({ ...options, channelUrl })).eligibleSource, false);
-  assert.ok((await sync(payload)).skippedReason);
+  const initial = structuredClone(sheetValues);
+  assert.equal((await sync(payload)).addedCount, 3);
+  assert.deepEqual(sheetValues.slice(2).map(row => row[0]), [marker, 'Existing', 'HousingWire', 'Chris', 'Sarah', 'Third', 'Another row']);
+  assert.equal(sheetValues[5][2], '');
+  sheetValues = initial;
+  writes = 0;
   sheetValues[1] = source.slice();
   assert.ok((await sync({ ...payload, confirmed: [] })).skippedReason);
   sheetValues[1][14] = '';
@@ -524,23 +531,37 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(result.skippedDuplicates, 1);
   assert.equal(result.skippedNonDecisionMakers, 1);
   assert.equal(writes, 1);
-  assert.deepEqual(sheetValues.map(r => r[0]), ['First Name', 'Unrelated', marker, 'Existing', 'Chris', 'Sarah', 'Third', 'Another row']);
-  assert.deepEqual(sheetValues[3], extra);
+  assert.deepEqual(sheetValues.map(r => r[0]), ['First Name', 'Unrelated', marker, 'Chris', 'Sarah', 'Third', 'Existing', 'Another row']);
+  assert.deepEqual(sheetValues[6], extra);
   for (const [offset, name, last, role, url] of [
     [0, 'Chris', 'Owner', 'CEO', 'linkedin.com/in/chris'],
     [1, 'Sarah', 'Connor', 'Marketing Director', 'linkedin.com/in/sarah'],
     [2, 'Third', 'Person', 'President', 'Not found']
   ]) {
     const expected = source.slice();
+    if (offset) {
+      for (const key of ['eMail', 'Tags', 'Other Links', 'Comments']) expected[headers.indexOf(key)] = '';
+    }
     for (const [key, value] of Object.entries({
       'First Name': name, 'Last Name': last, 'Title / Role': role, LinkedIn: url, Relevancy: 'Decision Maker',
       Website: payload.website, 'GHL Contact ID': offset ? '' : 'original-id'
     })) expected[headers.indexOf(key)] = value;
-    assert.deepEqual(sheetValues[4 + offset], expected);
+    assert.deepEqual(sheetValues[3 + offset], expected);
   }
   const before = structuredClone(sheetValues);
   assert.equal((await sync({ ...payload, website: '' })).addedCount, 0);
   assert.deepEqual(sheetValues, before);
+  const duplicate = makeRow({
+    'First Name': 'Chris', 'Last Name': 'Owner', LinkedIn: 'linkedin.com/in/chris',
+    'YouTube Channel Link': channelUrl, eMail: 'chris@example.com', Phone: '123'
+  });
+  sheetValues = [headers, [marker], source.slice(), duplicate];
+  assert.equal((await sync(payload)).addedCount, 2);
+  assert.deepEqual(sheetValues.slice(2).map(row => [row[0], row[2], row[28]]), [
+    ['Chris', 'chris@example.com', 'original-id'], ['Sarah', '', ''], ['Third', '', '']
+  ]);
+  assert.equal(sheetValues[2][5], '123');
+  assert.equal((await sync(payload)).addedCount, 0);
   const personRow = name => makeRow({
     'First Name': name, 'YouTube Channel Link': channelUrl, 'GHL Contact ID': name,
     eMail: name === 'John' ? 'lead@shortlisted-channel.com' : ''
@@ -587,8 +608,8 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and clones al
   assert.equal(retry.task.status, 'created');
   assert.equal(writes, writesBeforeRetry);
   for (const row of sheetValues.slice(2)) row[2] = 'real@example.org';
-  assert.equal((await syncReview(review, { ...reviewOptions, taskOnly: true })).task.status, 'unverified');
-  assert.equal(requests, 4);
+  assert.equal((await syncReview(review, { ...reviewOptions, taskOnly: true })).task.status, 'created');
+  assert.equal(requests, 5);
 
   sheetValues = [headers, source.slice(), [marker]];
   const only = { ...review, confirmed: [], unconfirmed: unconfirmed.slice(0, 1) };

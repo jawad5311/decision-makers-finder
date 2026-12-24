@@ -31,7 +31,7 @@ Before running, the project workspace (`decision-makers-finder`) provides:
    ```powershell
    node orchestrator/google-sheets.mjs lookup --channel-url "<youtube-channel-url>"
    ```
-   - Check eligibleSource first. Skip missing or ineligible sources even with a supplied website.
+   - Check found first. Skip missing channels even with a supplied website.
    - Pair each channel with its own supplied website. Use the complete supplied URL in website and its normalized hostname in domain. Otherwise use lookup website and domain. Keep the channelUrl and channel name (businessName) for sync.
    - Also inspect the returned `upworkJobDesc`, `channelCategory`, and `niche` (when available) to help determine whether the channel is a podcast before running Step 1.
    - If neither source provides a website, ask the user for it before researching or syncing this channel.
@@ -171,9 +171,9 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    ```powershell
    node orchestrator/google-sheets.mjs sync --input runs/<handle>/evaluated_profiles.json
    ```
-   - For YouTube runs, check all exact normalized YouTube Channel Link matches. Check lookup's eligibleSource before research. If missing or false, skip the channel and report it. Never bypass the check with website-only sync. At least one matching row's eMail must end in @shortlisted-channel.com (case-insensitive).
+   - Match the normalized YouTube channel link. Skip missing channels. A false eligibleSource allows adding profiles.
    - Use the supplied website URL first, otherwise the first available Website for the channel. Ask if neither exists. Save the full URL in website. Submit confirmed Decision Makers with numeric rank and tier. Skip writes when none qualify.
-   - Run sync to move the entire channel group immediately below the unique column A marker ADD NEW CHANNELS BELOW. Group all existing contacts immediately below ADD NEW CHANNELS BELOW, first those originally below it, then those above it, preserving top-to-bottom order within each set. Update matching people in place. Append new people in ranked order after all existing contacts. Only reuse an unused shortlisted channel placeholder for the first new person, retaining its ID. Update only First Name, Last Name, Relevancy, Title / Role, Website and LinkedIn. Additional new people receive a complete copy of the source row except GHL Contact ID, with their own contact fields. Existing matched rows retain their IDs and unrelated data. Preserve other related rows in the group. Keep Upwork Job Desc clipped at 23 pixels. Report skipped channels or conflicts explicitly. Standalone company runs retain domain-based sync.
+   - Group matching channel rows immediately below ADD NEW CHANNELS BELOW. Put the first ranked profile in the unused @shortlisted-channel.com row, retaining its GHL Contact ID, even if the profile already exists separately without an ID. Merge its contact details and remove the redundant row. Protect distinct CRM IDs and occupied contacts. Place remaining ranked profiles below it. Without a placeholder, skip reusing existing rows and append new profiles below the group. Never copy another person's contact details or ID to a new profile. Verify the group after sync. Keep Upwork Job Desc clipped at 23 pixels. Report skipped channels or conflicts explicitly. Standalone company runs retain domain-based sync.
    - Verify the full group via lookup, including its first row and contact order, and report any failure explicitly. Never claim a successful write based on the on-screen table alone.
 
 ## Step 5: Present final output to the user

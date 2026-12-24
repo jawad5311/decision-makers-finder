@@ -645,7 +645,7 @@ async function syncChannelGroup({
     i && normalizeChannelUrl(row[youtube]) === targetChannelKey ? [i] : []
   );
   const email = column('email');
-  const source = matches.find(i => isShortlisted(rows[i][email]));
+
   const all = extractContactsFromPayload(payload, { includeUnconfirmed });
   const contacts = all.filter(c => includeRelevant || resolveRelevancy(c) === 'Decision Maker');
   const summary = {
@@ -655,9 +655,6 @@ async function syncChannelGroup({
     skippedDuplicates: 0, skippedNonDecisionMakers: all.length - contacts.length, totalInputRows: all.length
   };
   if (!matches.length) return { ...summary, skippedReason: 'No source row for channel' };
-  if (source === undefined) {
-    return { ...summary, skippedReason: 'No channel email is @shortlisted-channel.com' };
-  }
   if (!contacts.length) return { ...summary, skippedReason: 'No qualifying contacts' };
 
   const marker = channelMarker(rows, matches);
@@ -672,9 +669,13 @@ async function syncChannelGroup({
   contacts.sort((a, b) => priority(a.rank) - priority(b.rank) || priority(a.tier) - priority(b.tier));
   const seen = new Set();
   const ordered = [...matches.filter(i => i > marker), ...matches.filter(i => i < marker)];
-  const channelName = rows[source][findChannelNameColumn(names, -1)];
-  const placeholder = ![last, relevance, linkedin, title].some(col => String(rows[source][col] || '').trim()) &&
-    (!rows[source][first] || String(rows[source][first]).trim().toLowerCase() === String(channelName || '').trim().toLowerCase());
+  const channelColumn = findChannelNameColumn(names, -1);
+  const clean = value => String(value ?? '').trim().toLowerCase();
+  const placeholder = matches.find(i => isShortlisted(rows[i][email]) &&
+    ![last, relevance, linkedin, title].some(col => clean(rows[i][col])) &&
+    (!clean(rows[i][first]) || clean(rows[i][first]) === clean(rows[i][channelColumn])));
+  const source = placeholder ?? ordered[0];
+  const ranked = [];
   const entries = new Map(ordered.map(original => [original, { original }]));
   const additions = [];
   for (const c of contacts) {
@@ -687,29 +688,41 @@ async function syncChannelGroup({
       continue;
     }
     seen.add(key);
-    const existing = ordered.find(i => personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
+    const existing = ordered.find(i => i !== placeholder && personKey(rows[i][first], rows[i][last], rows[i][linkedin]) === key);
     const entry = entries.get(existing) || {};
     if (existing === undefined) additions.push(entry);
+    ranked.push(entry);
     const role = String(c.relevantTitle || c.title || c.role || '').trim();
     entry.fields = [
       [first, firstName], [last, lastName], [relevance, resolveRelevancy(c)],
       [title, role === 'Title unavailable' ? '' : role], [site, website], [linkedin, url]
     ];
   }
-  if (placeholder && additions.length && !entries.get(source).fields) {
-    entries.delete(source);
-    additions[0].original = source;
+  let merged;
+  let group = [...entries.values(), ...additions];
+  if (placeholder !== undefined) {
+    const lead = ranked[0];
+    if (lead.original !== undefined && !rows[lead.original][ghl]) {
+      merged = lead.original;
+      entries.delete(merged);
+    }
+    if (lead.original === undefined || merged !== undefined) {
+      entries.delete(source);
+      lead.original = source;
+      group = [...ranked, ...[...entries.values()].filter(entry => !entry.fields)];
+    }
   }
-  const group = [...entries.values(), ...additions];
   summary.updatedCount = group.filter(entry => entry.fields && entry.original !== undefined).length;
-  summary.addedCount = group.length - matches.length;
+  summary.addedCount = group.filter(entry => entry.original === undefined).length;
 
   const { sheetId } = target;
   const requests = [];
   const dimension = (startIndex, count = 1) => ({
     sheetId, dimension: 'ROWS', startIndex, endIndex: startIndex + count
   });
-  const order = moveRows(rows, sheetId, marker, group.map(e => e.original).filter(i => i !== undefined), requests);
+  const originals = group.map(e => e.original).filter(i => i !== undefined);
+  if (merged !== undefined) originals.push(merged);
+  const order = moveRows(rows, sheetId, marker, originals, requests);
   const start = order.indexOf(marker) + 1;
   summary.firstRowNumber = start + 1;
   summary.lastRowNumber = start + group.length;
@@ -721,14 +734,30 @@ async function syncChannelGroup({
       fields: 'userEnteredValue'
     }
   });
+  if (merged !== undefined) {
+    const from = order.indexOf(merged);
+    const lead = group[0];
+    for (const [col, value] of rows[merged].entries()) {
+      if (!value || col === ghl || lead.fields.some(([field]) => field === col)) continue;
+      if (rows[source][col] && rows[source][col] !== value && !['email', 'tags'].includes(names[col])) {
+        throw new Error('Conflicting channel values in ' + names[col]);
+      }
+      if (rows[source][col] !== value) lead.fields.push([col, value]);
+    }
+    requests.push({ deleteDimension: { range: dimension(from) } });
+  }
+  const channelFields = new Set(['youtube channel name', 'business name', 'youtube channel link',
+    'channel category', 'lead source', 'subscribers', 'niche', 'country', 'lead type',
+    'upwork job desc', 'channel strengths', 'issues', 'lead submitted by', 'analysis date']);
   for (const [offset, entry] of group.entries()) {
     const index = start + offset;
     if (entry.original === undefined) {
       summary.insertedAtRow ??= index + 1;
       requests.push({ insertDimension: { range: dimension(index), inheritFromBefore: true } });
-      // Unbounded columns include custom fields beyond the headers. Never clone the CRM identifier.
-      for (const bounds of [{ endColumnIndex: ghl }, { startColumnIndex: ghl + 1 }]) {
-        if (bounds.endColumnIndex === 0 || bounds.startColumnIndex === names.length) continue;
+      // Copy only channel metadata. The source may already contain a person's data.
+      for (const [col, name] of names.entries()) {
+        if (!channelFields.has(name)) continue;
+        const bounds = { startColumnIndex: col, endColumnIndex: col + 1 };
         requests.push({ copyPaste: {
           source: { ...grid(order.indexOf(source)), ...bounds }, destination: { ...grid(index), ...bounds },
           pasteType: 'PASTE_NORMAL'
