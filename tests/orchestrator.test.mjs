@@ -540,7 +540,7 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and preserves
   ]) {
     const expected = source.slice();
     if (offset) {
-      for (const key of ['eMail', 'Tags', 'Other Links', 'Comments']) expected[headers.indexOf(key)] = '';
+      for (const key of ['eMail', 'Tags', 'Comments']) expected[headers.indexOf(key)] = '';
     }
     for (const [key, value] of Object.entries({
       'First Name': name, 'Last Name': last, 'Title / Role': role, LinkedIn: url, Relevancy: 'Decision Maker',
@@ -561,7 +561,18 @@ test(`appendEvaluatedRows moves shortlisted groups, ranks contacts and preserves
     ['Chris', 'chris@example.com', 'original-id'], ['Sarah', '', ''], ['Third', '', '']
   ]);
   assert.equal(sheetValues[2][5], '123');
+  sheetValues[2][25] = 'https://www.upwork.com/jobs/~123';
+  for (const col of [11, 19, 25]) sheetValues[3][col] = '';
   assert.equal((await sync(payload)).addedCount, 0);
+  for (const col of [11, 19, 25]) assert.equal(sheetValues[3][col], sheetValues[2][col]);
+  await assert.rejects(appendEvaluatedRows({
+    ...options, payload,
+    fetchImpl: async (url, opts) => {
+      const response = await mockFetch(url, opts);
+      if (url.endsWith(':batchUpdate')) sheetValues.push(source.slice());
+      return response;
+    }
+  }), /verification failed/);
   const personRow = name => makeRow({
     'First Name': name, 'YouTube Channel Link': channelUrl, 'GHL Contact ID': name,
     eMail: name === 'John' ? 'lead@shortlisted-channel.com' : ''

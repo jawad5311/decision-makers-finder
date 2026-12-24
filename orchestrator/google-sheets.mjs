@@ -747,8 +747,9 @@ async function syncChannelGroup({
     requests.push({ deleteDimension: { range: dimension(from) } });
   }
   const channelFields = new Set(['youtube channel name', 'business name', 'youtube channel link',
-    'channel category', 'lead source', 'subscribers', 'niche', 'country', 'lead type',
-    'upwork job desc', 'channel strengths', 'issues', 'lead submitted by', 'analysis date']);
+    'channel category', 'subscribers', 'niche', 'country', 'lead type',
+    'channel strengths', 'issues', 'lead submitted by', 'analysis date']);
+  const shared = ['lead source', 'upwork job desc', 'other links'].map(name => names.indexOf(name));
   for (const [offset, entry] of group.entries()) {
     const index = start + offset;
     if (entry.original === undefined) {
@@ -762,6 +763,14 @@ async function syncChannelGroup({
           source: { ...grid(order.indexOf(source)), ...bounds }, destination: { ...grid(index), ...bounds },
           pasteType: 'PASTE_NORMAL'
         } });
+      }
+    }
+    if (entry.fields && entry.original !== source) {
+      for (const col of shared) {
+        const value = rows[source][col];
+        if (!value || rows[entry.original]?.[col]) continue;
+        if (names[col] === 'other links' && source !== placeholder && !String(value).includes('upwork.com/jobs/')) continue;
+        entry.fields.push([col, value]);
       }
     }
     for (const [col, value] of entry.fields || []) write(index, col, value);
@@ -780,13 +789,14 @@ async function syncChannelGroup({
     { method: 'POST', body: JSON.stringify({ requests }) }, fetchImpl);
 
   // Re-read the marker and the moved block before reporting a successful sync.
-  const endColumn = columnIndexToLetter(names.length - 1);
-  const range = encodeURIComponent(`${escapeSheetName(target.sheetTitle)}!A${start}:${endColumn}${summary.lastRowNumber}`);
+  const range = encodeURIComponent(`${escapeSheetName(target.sheetTitle)}!A:AZ`);
   const { values = [] } = await sheetsApiRequest(accessToken,
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(urlInfo.spreadsheetId)}/values/${range}`,
     { method: 'GET' }, fetchImpl);
-  const verified = values[0]?.[0] === rows[marker][0] && group.every(({ original, fields }, i) => {
-    const row = values[i + 1];
+  const saved = values.flatMap((row, i) => normalizeChannelUrl(row[youtube]) === targetChannelKey ? [i] : []);
+  const complete = saved.length === group.length && channelMarker(values, saved) === start - 1;
+  const verified = complete && group.every(({ original, fields }, i) => {
+    const row = values[start + i];
     return row && normalizeChannelUrl(row[youtube]) === targetChannelKey &&
       (row[ghl] ?? '') === (rows[original]?.[ghl] ?? '') &&
       (fields || []).every(([col, value]) => (row[col] ?? '') === value);
