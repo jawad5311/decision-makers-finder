@@ -5,6 +5,8 @@ description: Authorize Google Sheets via OAuth 2.0, read the target spreadsheet 
 
 # Google Sheets Sync Skill
 
+Before a YouTube sync, run `git worktree list` and use the main project checkout for lookup, filtering, sync and verification. Pass the absolute evaluated JSON path if research ran elsewhere. Confirm its orchestrator/google-sheets.mjs contains syncChannelGroup and channelMarker. If unavailable, stop and report the missing sync implementation. Never substitute direct row inserts or website-only writes. Require verified=true for a successful channel write, then look up the channel again and confirm the first ranked profile used the available placeholder ID and the group follows ADD NEW CHANNELS BELOW.
+
 Manage Google OAuth 2.0 authorization and sync evaluated decision-maker results to the spreadsheet configured in `google-sheet-url.txt`.
 
 ## Configuration Files

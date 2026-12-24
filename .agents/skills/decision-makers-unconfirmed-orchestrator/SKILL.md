@@ -5,6 +5,8 @@ description: Research decision makers, sync confirmed decision makers and, below
 
 # Decision Makers Unconfirmed Orchestrator
 
+Before a YouTube sync, run `git worktree list` and use the main project checkout for lookup, filtering, sync and verification. Pass the absolute evaluated JSON path if research ran elsewhere. Confirm its orchestrator/google-sheets.mjs contains syncChannelGroup and channelMarker. If unavailable, stop and report the missing sync implementation. Never substitute direct row inserts or website-only writes. Require verified=true for a successful channel write, then look up the channel again and confirm the first ranked profile used the available placeholder ID and the group follows ADD NEW CHANNELS BELOW.
+
 Run in the decision-makers-finder repository. Process targets sequentially. Use the project’s `.agents/skills/decision-makers-orchestrator/SKILL.md` for prerequisites, Steps 0–3 and the Step 4 evaluated JSON format. Reuse its website-first research, ranking, channel lookup and website precedence. When research says to proceed to Step 4, follow the instructions below instead of the base skill's sync and reporting instructions. Never run both sync commands.
 
 ## Prepare the review

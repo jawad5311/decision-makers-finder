@@ -5,6 +5,8 @@ description: Research and rank decision makers for YouTube channels with optiona
 
 # Decision Makers Orchestrator
 
+Before a YouTube sync, run `git worktree list` and use the main project checkout for lookup, filtering, sync and verification. Pass the absolute evaluated JSON path if research ran elsewhere. Confirm its orchestrator/google-sheets.mjs contains syncChannelGroup and channelMarker. If unavailable, stop and report the missing sync implementation. Never substitute direct row inserts or website-only writes. Require verified=true for a successful channel write, then look up the channel again and confirm the first ranked profile used the available placeholder ID and the group follows ADD NEW CHANNELS BELOW.
+
 Automate the complete decision-maker research pipeline for a target company URL (or list of company URLs) without interrupting the user's active work, and sync the evaluated results to Google Sheets (do **not** upload to CRM).
 
 ## Prerequisites
