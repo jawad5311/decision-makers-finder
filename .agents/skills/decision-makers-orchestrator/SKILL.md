@@ -40,7 +40,15 @@ Before running, the project workspace (`decision-makers-finder`) provides:
 
 ## Apply the designation filter before sync and display
 
-This rule overrides the Finder skill's secondary-role fallback and examples, even with fewer than three matches. Use the eight target tiers in `.agents/skills/decision-makers-finder-skill/SKILL.md`. Evaluate the actual current role before shortening it. For multiple roles use the highest-priority evidenced target designation. Normalize equivalent wording to the listed title. Preserve the Finder's independent podcast ownership exception only with evidence in linkAnalysis and `independentPodcastOwner: true`.
+This rule overrides the Finder skill's secondary-role fallback and examples, even with fewer than three matches. Use the eight target tiers in `.agents/skills/decision-makers-finder-skill/SKILL.md`. Evaluate the actual current role before shortening it. For multiple roles use the highest-priority evidenced target designation. Normalize equivalent wording to the listed title. For creators and executive producers who do not host, retain the Finder's evidenced independent ownership exception.
+
+### Podcast hosts are Tier 7 decision makers
+
+Apply this override from the first research step through ranking, early stopping, display and sync. Determine whether the target channel runs a podcast from the user, channel metadata or show pages. Save the boolean isPodcastChannel in the evaluated JSON. On podcast channels, count verified current hosts and co-hosts of the target show as Tier 7 Decision Makers, including employed hosts. Use Podcast Host or Podcast Co-Host as relevantTitle and document the connection in linkAnalysis. No ownership evidence or independentPodcastOwner flag is required for hosts. Never invent ownership. Prefer a higher-priority qualifying title when applicable.
+
+Keep a potential target host in unconfirmed until their connection and identity are verified. Exclude guests, former hosts and hosts of unrelated shows. Generic hosts on non-podcast channels do not qualify through this rule. The existing confirmation requirements and sync thresholds still apply.
+
+### Other designation rules
 
 - Disqualify a known off-target designation, even when the company is correct, LinkedIn is missing, or the profile was labeled Decision Maker. Managing Partner, Network Development Manager, COO and Producer alone are outside the list. Never hide a known title behind a missing-title placeholder.
 - Keep an unresolved person in **Unconfirmed profiles** only for a target designation or genuinely missing title. Use `Title unavailable` for missing titles. A target title alone does not prove employment. Continue excluding unrelated people.
@@ -127,6 +135,7 @@ Do **not** push anything to a CRM. Update the configured **Google Sheet** only:
    ```json
    {
      "channelUrl": "https://www.youtube.com/@TargetChannel",
+     "isPodcastChannel": false,
      "company": "Target Company Name",
      "website": "https://example.com/",
      "domain": "example.com",

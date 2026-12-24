@@ -39,3 +39,21 @@ test('reject partial matches and secondary roles while retaining unknowns and ev
   assert.deepEqual(output.unconfirmed.map(c => c.relevantTitle),
     ['Title unavailable', 'Podcast Host', 'Title unavailable', 'Title unavailable']);
 });
+
+test('podcast hosts qualify at tier 7 without ownership, pending hosts stay unresolved', () => {
+  const confirmed = ['Host', 'Co-host', 'Podcast Host', 'Podcast Co-Host'].map(relevantTitle =>
+    ({ relevantTitle, relevancy: 'Relevant', linkAnalysis: 'Current host of the target show' }));
+  const input = { confirmed, unconfirmed: [{ relevantTitle: 'Podcast Host' }] };
+  const result = filterDesignations({ ...input, isPodcastChannel: true });
+  assert.equal(result.confirmed.length, 4);
+  assert.ok(result.confirmed.every(c => c.tier === 7 && c.relevancy === 'Decision Maker'));
+  assert.deepEqual(result.unconfirmed, input.unconfirmed);
+  assert.deepEqual(filterDesignations(result), result);
+  assert.equal(filterDesignations({ ...input, isPodcastChannel: false }).disqualified.length, 5);
+  assert.deepEqual(filterDesignations(input).confirmed.map(c => c.relevantTitle), ['Podcast Host', 'Podcast Co-Host']);
+});
+
+test('podcast status alone does not qualify guests or production staff', () => {
+  const confirmed = ['Podcast Guest', 'Executive Producer', 'Creator', 'Former Host'].map(title => ({ title }));
+  assert.equal(filterDesignations({ isPodcastChannel: true, confirmed, unconfirmed: [] }).disqualified.length, 4);
+});

@@ -21,12 +21,21 @@ function normalize(value) {
 
 const unavailable = /^(?:|n a|na|unknown|none|not (?:found|listed|mentioned|provided|available)|unavailable|no (?:title|designation|role)(?: mentioned| provided| listed)?|(?:title|designation|role) (?:unavailable|unknown|not (?:available|found|listed|mentioned|provided)))$/;
 
-function classify(contact) {
+function classify(contact, podcast, verified) {
   const title = [contact.relevantTitle, contact.title, contact.role, contact.designation]
     .map(normalize).find(value => !unavailable.test(value));
   if (!title) return 'missing';
+  // Older run files have no channel flag. Only accept an explicit, evidenced
+  // podcast role there, never a bare Host or an unrelated channel.
+  const host = /^(?:podcast )?(?:co ?)?host$/.test(title);
+  const legacyHost = podcast === undefined && title.startsWith('podcast ') &&
+    verified && contact.linkAnalysis?.trim();
+  if (host && (podcast === true || legacyHost ||
+      (podcast === undefined && contact.independentPodcastOwner === true && contact.linkAnalysis?.trim()))) {
+    return 'podcast-host';
+  }
   if (contact.independentPodcastOwner === true && contact.linkAnalysis?.trim() &&
-      /^(?:podcast host|host|executive producer|creator)$/.test(title)) return 'target';
+      /^(?:executive producer|creator)$/.test(title)) return 'target';
   const role = title.replace(/\b(?:mktg|mkt)\b/g, 'marketing').replace(/\bmgr\b/g, 'manager')
     .replace(/\bdir\b/g, 'director').replace(/\bcomms\b/g, 'communications');
   return targets.some(pattern => pattern.test(role)) ? 'target' : 'outside';
@@ -40,9 +49,11 @@ export function filterDesignations(payload) {
   const unconfirmed = [];
   const disqualified = [...(payload.disqualified ?? [])];
   function route(contact, verified) {
-    const result = classify(contact);
+    const result = classify(contact, payload.isPodcastChannel, verified);
     if (result === 'outside') {
       disqualified.push({ ...contact, verification: 'Disqualified', reason: 'Outside target designations' });
+    } else if (result === 'podcast-host' && verified) {
+      confirmed.push({ ...contact, tier: 7, relevancy: 'Decision Maker' });
     } else if (result === 'missing') {
       unconfirmed.push({ ...contact, relevantTitle: 'Title unavailable', rank: null, tier: null,
         verification: verified ? 'Unconfirmed' : contact.verification || 'Unconfirmed' });
